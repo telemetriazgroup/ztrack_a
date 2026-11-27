@@ -143,7 +143,9 @@ async def run_batch_writer() -> None:
             try:
                 inserted = await _insert_batch(documents)
                 consecutive_errors = 0
-                logger.info(
+                # Evitar flood de logs (1 trama/batch) que satura docker compose attach
+                log_fn = logger.debug if len(documents) <= 2 else logger.info
+                log_fn(
                     "Batch procesado",
                     total=len(documents),
                     insertados=inserted,

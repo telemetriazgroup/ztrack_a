@@ -532,9 +532,10 @@ La suite automatizada refleja deuda técnica (20 fallos por expectativas antigua
 
 | Puerto | Contenedor | Rol |
 |--------|------------|-----|
-| **9050** | `ztrack_api` | Ingesta Redis→Mongo, dashboard, Cerro Prieto, `/health`, `/metrics` |
-| **9051** | `ztrack_apiok` | Ex **apiztrackok** completo: Madurador, Driscool, ProyectoDR, Comandos, Unidos, jobs `procesar_*` / `PreTermoking` + **panel serial** `/jobs/` |
-| — | `ztrack_batch` + `ztrack_redis` | Persistencia asíncrona de tramas crudas |
+| **9050** | `ztrack_a_api` | Ingesta Redis→Mongo, dashboard, Cerro Prieto, `/health`, `/metrics` |
+| **9051** | `ztrack_a_apiok` | HTTP apiok (consultas, UI `/jobs/`, encola jobs) — **no ejecuta** Procesar_Trama en el request |
+| — | `ztrack_a_apiok_worker` | Ejecuta jobs pesados en proceso aparte (anti-cuelgue de :9051) |
+| — | `ztrack_a_batch` + `ztrack_a_redis` | Persistencia asíncrona de tramas crudas (único batch; API sin batch embebido) |
 
 **Misma Mongo:** `MONGO_DETAILS_OK` + `BD_DETAILS_OK` compartidos.
 
@@ -589,18 +590,27 @@ Archivos clave: `apiok/`, `Dockerfile.apiok`, `requirements.apiok.txt`, servicio
 | Docker | `mem_limit`/`cpus` en api/apiok/batch/redis; Redis `maxmemory 256mb` |
 | Gunicorn | workers acotados (2–4), no `2×CPU+1` ciego |
 
-### Anti-cuelgue y reinicio
+### Anti-cuelgue y reinicio (independencia 9050 / 9051)
 
-1. Contenedores con `restart: unless-stopped` + healthchecks (`/health` en 9050/9051, heartbeat en batch).
-2. Script [`scripts/watchdog_ztrack.sh`](scripts/watchdog_ztrack.sh): si api/apiok no responden o cola Redis > umbral, reinicia el servicio.
-3. Cron host (recomendado en WSL):
+**Causa típica del cuelgue de :9051:**  
+1) Doble batch (`api` en `development` + contenedor `batch`) saturando Mongo/CPU.  
+2) Jobs pesados (`Procesar_Trama`, Driscoll…) en el mismo process/event-loop que uvicorn :9051.
+
+**Mitigación actual:**
+
+1. `RUN_EMBEDDED_BATCH=false` en el servicio `api` → solo `ztrack_batch` escribe Redis→Mongo.
+2. `APIOK_EXTERNAL_WORKER=1` → HTTP :9051 solo encola; `ztrack_apiok_worker` ejecuta.
+3. Contenedores con `restart: unless-stopped` + healthchecks.
+4. Watchdog: [`scripts/watchdog_ztrack.sh`](scripts/watchdog_ztrack.sh)
 
 ```bash
-*/2 * * * * /home/telemetria/Proyectos/ztrack_a/scripts/watchdog_ztrack.sh >> /tmp/ztrack_watchdog.log 2>&1
+docker compose -f docker-compose.yml -f docker-compose.mongo.yml up -d --build
+# Debe verse: api, apiok, apiok_worker, batch, redis, …
+
+*/2 * * * * /path/to/ztrack_a/scripts/watchdog_ztrack.sh >> /tmp/ztrack_watchdog.log 2>&1
 ```
 
-4. Perfil Docker opcional: `docker compose --profile ops up -d` (servicio `watchdog`).
-5. Monitor jobs: http://localhost:9051/jobs/ — ver `timeout` / `stalled` y re-lanzar cron.
+5. Monitor jobs: http://localhost:9051/jobs/
 
 ### Variables clave (.env)
 

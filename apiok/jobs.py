@@ -1,14 +1,12 @@
 """
-Registro durable de jobs de procesamiento (serial monitor) + anti-cuelgue.
+Registro durable de jobs + cola para worker externo.
 
-Colecciones Mongo (misma BD que telemetría):
-  - processor_jobs
-  - processor_job_events
+Diseño anti-cuelgue (:9051 HTTP independiente):
+  - HTTP solo crea jobs `pending` (no ejecuta Procesar_Trama en uvicorn).
+  - `apiok_worker` reclama jobs y los ejecuta en otro proceso/contenedor.
+  - `wait=1` hace poll del estado sin correr el trabajo en el request.
 
-Protecciones para ~300 IMEIs:
-  - cola serial por dominio (un job a la vez)
-  - timeout duro por job (APIOK_JOB_TIMEOUT_SECONDS, default 300)
-  - heartbeat periódico → mark_stale_jobs puede reiniciar lógica
+Colecciones: processor_jobs, processor_job_events
 """
 from __future__ import annotations
 
@@ -24,14 +22,13 @@ from apiok.database import collection
 JOBS = "processor_jobs"
 EVENTS = "processor_job_events"
 
-# Un job running por dominio a la vez
 DOMAIN_LOCKS: dict[str, asyncio.Lock] = {}
 
 DEFAULT_JOB_TIMEOUT = float(os.getenv("APIOK_JOB_TIMEOUT_SECONDS", "300"))
 HEARTBEAT_EVERY = float(os.getenv("APIOK_JOB_HEARTBEAT_SECONDS", "15"))
 STALE_AFTER = int(os.getenv("APIOK_JOB_STALE_SECONDS", "600"))
-
-JobFn = Callable[..., Awaitable[Any]]
+# 1 = HTTP no ejecuta jobs (debe existir apiok_worker). Default 1 en Docker.
+EXTERNAL_WORKER = os.getenv("APIOK_EXTERNAL_WORKER", "1").strip() not in ("0", "false", "False")
 
 
 def _utcnow() -> datetime:
@@ -88,6 +85,7 @@ async def create_job(tipo: str, domain: str, meta: Optional[dict] = None) -> str
         "meta": meta or {},
         "cancel_requested": False,
         "timeout_seconds": DEFAULT_JOB_TIMEOUT,
+        "external_worker": EXTERNAL_WORKER,
     }
     await collection(JOBS).insert_one(doc)
     await append_event(job_id, "info", f"Job creado: {tipo}", domain=domain)
@@ -98,7 +96,6 @@ async def _heartbeat_loop(job_id: str, stop: asyncio.Event) -> None:
     while not stop.is_set():
         try:
             await update_job(job_id)
-            await append_event(job_id, "debug", "heartbeat")
         except Exception:
             pass
         try:
@@ -112,7 +109,7 @@ def _summarize(result: Any) -> Optional[dict]:
         return {"type": type(result).__name__}
     keys = (
         "status", "mensaje", "message", "procesados", "processed", "total",
-        "limite", "dispositivos", "code",
+        "limite", "dispositivos", "code", "data",
     )
     summary = {k: result.get(k) for k in keys if k in result}
     return summary or {k: result[k] for k in list(result)[:6]}
@@ -158,18 +155,46 @@ async def _execute_with_guards(
             pass
 
 
+async def wait_for_job(job_id: str, timeout: Optional[float] = None) -> dict:
+    """Espera a que el worker termine el job (para ?wait=1)."""
+    t = timeout if timeout is not None else DEFAULT_JOB_TIMEOUT
+    deadline = asyncio.get_event_loop().time() + t
+    while asyncio.get_event_loop().time() < deadline:
+        doc = await get_job(job_id)
+        if not doc:
+            return {"job_id": job_id, "status": "failed", "error": "job missing"}
+        st = doc.get("status")
+        if st in ("done", "failed", "timeout", "stalled"):
+            return {
+                "job_id": job_id,
+                "status": st,
+                "result": doc.get("result_summary"),
+                "error": doc.get("error"),
+            }
+        await asyncio.sleep(0.75)
+    await update_job(job_id, status="timeout", finished_at=_utcnow(), error="wait_for_job timeout")
+    return {"job_id": job_id, "status": "timeout", "error": "wait_for_job timeout"}
+
+
 async def run_job(
     *,
     tipo: str,
     domain: str,
-    coro_factory: Callable[[str], Awaitable[Any]],
+    coro_factory: Optional[Callable[[str], Awaitable[Any]]] = None,
     meta: Optional[dict] = None,
     timeout: Optional[float] = None,
 ) -> dict:
-    """Ejecuta el trabajo de forma serial por dominio, con timeout."""
+    """
+    wait=1: encola y espera al worker (o ejecuta local si EXTERNAL_WORKER=0).
+    """
+    t = timeout if timeout is not None else DEFAULT_JOB_TIMEOUT
+    if EXTERNAL_WORKER or coro_factory is None:
+        job_id = await create_job(tipo, domain, meta)
+        await append_event(job_id, "info", "Encolado para apiok_worker (wait=1)")
+        return await wait_for_job(job_id, timeout=t)
+
     job_id = await create_job(tipo, domain, meta)
     lock = _lock_for(domain)
-    t = timeout if timeout is not None else DEFAULT_JOB_TIMEOUT
     async with lock:
         return await _execute_with_guards(job_id, coro_factory, t)
 
@@ -178,13 +203,27 @@ async def spawn_job(
     *,
     tipo: str,
     domain: str,
-    coro_factory: Callable[[str], Awaitable[Any]],
+    coro_factory: Optional[Callable[[str], Awaitable[Any]]] = None,
     meta: Optional[dict] = None,
     timeout: Optional[float] = None,
 ) -> dict:
-    """Encola ejecución en background y responde de inmediato."""
-    job_id = await create_job(tipo, domain, meta)
+    """
+    Encola job y responde al instante.
+    Con EXTERNAL_WORKER=1 (Docker) NO corre create_task en uvicorn → :9051 no se cuelga.
+    """
     t = timeout if timeout is not None else DEFAULT_JOB_TIMEOUT
+    job_id = await create_job(tipo, domain, meta)
+
+    if EXTERNAL_WORKER or coro_factory is None:
+        await append_event(job_id, "info", "Encolado para apiok_worker (HTTP libre)")
+        return {
+            "job_id": job_id,
+            "status": "accepted",
+            "tipo": tipo,
+            "domain": domain,
+            "timeout_seconds": t,
+            "worker": "external",
+        }
 
     async def _runner_with_id() -> None:
         lock = _lock_for(domain)
@@ -198,7 +237,55 @@ async def spawn_job(
         "tipo": tipo,
         "domain": domain,
         "timeout_seconds": t,
+        "worker": "inline",
     }
+
+
+async def claim_next_job() -> Optional[dict]:
+    """Reclama atómicamente el pending más antiguo (worker)."""
+    from pymongo import ReturnDocument
+
+    now = _utcnow()
+    doc = await collection(JOBS).find_one_and_update(
+        {"status": "pending"},
+        {
+            "$set": {
+                "status": "claimed",
+                "updated_at": now,
+                "heartbeat_at": now,
+                "claimed_at": now,
+            }
+        },
+        sort=[("created_at", 1)],
+        return_document=ReturnDocument.AFTER,
+    )
+    if doc:
+        doc.pop("_id", None)
+    return doc
+
+
+async def execute_claimed_job(doc: dict) -> dict:
+    """Ejecuta un job ya claimed usando job_runners."""
+    from apiok.job_runners import get_runner
+
+    job_id = doc["job_id"]
+    tipo = doc.get("tipo") or ""
+    domain = doc.get("domain") or tipo
+    meta = doc.get("meta") or {}
+    t = float(doc.get("timeout_seconds") or DEFAULT_JOB_TIMEOUT)
+    runner = get_runner(tipo)
+    if not runner:
+        err = f"No runner for tipo={tipo}"
+        await update_job(job_id, status="failed", finished_at=_utcnow(), error=err)
+        await append_event(job_id, "error", err)
+        return {"job_id": job_id, "status": "failed", "error": err}
+
+    async def _factory(_jid: str):
+        return await runner(job_id, meta)
+
+    lock = _lock_for(domain)
+    async with lock:
+        return await _execute_with_guards(job_id, _factory, t)
 
 
 async def list_jobs(limit: int = 50, status: Optional[str] = None) -> list[dict]:
@@ -224,12 +311,11 @@ async def list_events(job_id: str, limit: int = 200) -> list[dict]:
 
 
 async def mark_stale_jobs(max_age_seconds: Optional[int] = None) -> int:
-    """Marca jobs running sin heartbeat reciente como stalled."""
     age = max_age_seconds if max_age_seconds is not None else STALE_AFTER
     stale_before = _utcnow() - timedelta(seconds=age)
     res = await collection(JOBS).update_many(
         {
-            "status": "running",
+            "status": {"$in": ["running", "claimed"]},
             "$or": [
                 {"heartbeat_at": {"$lt": stale_before}},
                 {"heartbeat_at": {"$exists": False}, "updated_at": {"$lt": stale_before}},

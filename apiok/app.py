@@ -74,6 +74,7 @@ async def read_root():
         "message": "ZTRACK APIOK (ex apiztrackok) on :9051",
         "ingest": "disabled — use :9050 for POST telemetry",
         "jobs_monitor": "http://localhost:9051/jobs/",
+        "jobs_execution": "apiok_worker container (HTTP stays responsive)",
         "docs": "http://localhost:9051/docs",
         "replaces": "apiztrackok (detener el proyecto original; usar este servicio)",
     }

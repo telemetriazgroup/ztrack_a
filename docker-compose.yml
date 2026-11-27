@@ -15,7 +15,7 @@ services:
   # ----------------------------------------------------------------------------
   api:
     build: .
-    container_name: ztrack_api
+    container_name: ztrack_a_api
     env_file: .env
     volumes:
       # Montar código para que --reload detecte cambios
@@ -23,9 +23,10 @@ services:
     ports:
       - "9050:9050"
     environment:
-      # development = /docs + reload | production = sin reload
+      # docs on; batch NUNCA embebido en Docker (va el servicio batch)
       APP_ENV: ${APP_ENV:-development}
-      ENABLE_DOCS: ${ENABLE_DOCS:-false}
+      ENABLE_DOCS: ${ENABLE_DOCS:-true}
+      RUN_EMBEDDED_BATCH: "false"
       GUNICORN_WORKERS: ${GUNICORN_WORKERS:-2}
       DEVICE_SYNC_TTL_SECONDS: ${DEVICE_SYNC_TTL_SECONDS:-45}
       BATCH_SIZE: ${BATCH_SIZE:-100}
@@ -40,7 +41,7 @@ services:
         condition: service_healthy
     restart: unless-stopped
     mem_limit: 1g
-    cpus: "2.0"
+    cpus: "1.5"
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:9050/health')"]
       interval: 30s
@@ -56,7 +57,7 @@ services:
     build:
       context: .
       dockerfile: Dockerfile.apiok
-    container_name: ztrack_apiok
+    container_name: ztrack_a_apiok
     env_file: .env
     # Montaje de código: el usuario del host debe poder escribir en apiok/data
     user: "0:0"
@@ -70,6 +71,8 @@ services:
       BD_DETAILS_OK: ${BD_DETAILS_OK:-ztrack_db}
       REDIS_HOST: redis
       REDIS_PORT: 6379
+      # HTTP :9051 solo encola; ejecuta apiok_worker
+      APIOK_EXTERNAL_WORKER: "1"
       APIOK_JOB_TIMEOUT_SECONDS: ${APIOK_JOB_TIMEOUT_SECONDS:-300}
       APIOK_JOB_STALE_SECONDS: ${APIOK_JOB_STALE_SECONDS:-600}
       APIOK_VERBOSE_PRINTS: ${APIOK_VERBOSE_PRINTS:-0}
@@ -77,8 +80,8 @@ services:
       redis:
         condition: service_healthy
     restart: unless-stopped
-    mem_limit: 1536m
-    cpus: "1.5"
+    mem_limit: 768m
+    cpus: "1.0"
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:9051/health')"]
       interval: 20s
@@ -87,11 +90,45 @@ services:
       start_period: 40s
 
   # ----------------------------------------------------------------------------
+  # APIOK Worker — procesos pesados fuera del HTTP :9051 (anti-cuelgue)
+  # ----------------------------------------------------------------------------
+  apiok_worker:
+    build:
+      context: .
+      dockerfile: Dockerfile.apiok
+    container_name: ztrack_a_apiok_worker
+    env_file: .env
+    user: "0:0"
+    command: ["python", "-m", "apiok.worker"]
+    volumes:
+      - ./apiok:/app/apiok
+    environment:
+      MONGO_DETAILS_OK: ${MONGO_DETAILS_OK:?MONGO_DETAILS_OK debe estar definido en .env}
+      BD_DETAILS_OK: ${BD_DETAILS_OK:-ztrack_db}
+      APIOK_EXTERNAL_WORKER: "1"
+      APIOK_JOB_TIMEOUT_SECONDS: ${APIOK_JOB_TIMEOUT_SECONDS:-300}
+      APIOK_JOB_STALE_SECONDS: ${APIOK_JOB_STALE_SECONDS:-600}
+      APIOK_VERBOSE_PRINTS: ${APIOK_VERBOSE_PRINTS:-0}
+      APIOK_WORKER_POLL_SECONDS: ${APIOK_WORKER_POLL_SECONDS:-1}
+    depends_on:
+      - apiok
+    restart: unless-stopped
+    mem_limit: 1536m
+    cpus: "1.5"
+    # No corre HTTP; el HEALTHCHECK de la imagen apuntaría a :9051 y marcaría unhealthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import os; raise SystemExit(0 if os.getpid() else 1)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+
+  # ----------------------------------------------------------------------------
   # Batch Writer (Redis → MongoDB)
   # ----------------------------------------------------------------------------
   batch:
     build: .
-    container_name: ztrack_batch
+    container_name: ztrack_a_batch
     env_file: .env
     command: ["python", "-m", "app.workers.batch_writer"]
     environment:
@@ -125,7 +162,7 @@ services:
   # ----------------------------------------------------------------------------
   redis:
     image: redis:7-alpine
-    container_name: ztrack_redis
+    container_name: ztrack_a_redis
     # maxmemory protege el host; noeviction evita perder tramas en cola (mejor alertar)
     command: ["redis-server", "--appendonly", "yes", "--maxmemory", "256mb", "--maxmemory-policy", "noeviction"]
     ports:
@@ -149,7 +186,7 @@ services:
   watchdog:
     profiles: ["ops"]
     image: docker:27-cli
-    container_name: ztrack_watchdog
+    container_name: ztrack_a_watchdog
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - ./scripts/watchdog_ztrack.sh:/watchdog.sh:ro
@@ -180,7 +217,7 @@ services:
   # ----------------------------------------------------------------------------
   prometheus:
     image: prom/prometheus:v2.52.0
-    container_name: ztrack_prometheus
+    container_name: ztrack_a_prometheus
     ports:
       - "9090:9090"
     volumes:
@@ -195,7 +232,7 @@ services:
   # ----------------------------------------------------------------------------
   grafana:
     image: grafana/grafana:10.4.2
-    container_name: ztrack_grafana
+    container_name: ztrack_a_grafana
     ports:
       - "9200:3000"
     environment:

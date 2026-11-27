@@ -77,13 +77,23 @@ async def lifespan(app: FastAPI) -> AsyncGenerator:
         logger.error("MongoDB no disponible — la aplicación no puede arrancar", error=str(e))
         raise  # MongoDB es crítico, no podemos operar sin él
 
-    # ── Batch writer como background task en desarrollo ──────────────────────
-    # En producción, el batch writer corre como proceso separado (systemd).
+    # ── Batch writer embebido (solo si NO hay contenedor/servicio batch) ─────
+    # En Docker Compose el servicio `batch` ya escribe Redis→Mongo. Si además
+    # se lanza aquí (APP_ENV=development), hay DOBLE consumer y satura CPU/Mongo
+    # dejando :9051 colgado. Desactivar con RUN_EMBEDDED_BATCH=false (default en compose).
+    import os
     batch_task = None
-    if settings.app_env == "development":
+    run_embedded = os.getenv("RUN_EMBEDDED_BATCH", "false").lower() in ("1", "true", "yes")
+    if run_embedded and settings.app_env == "development":
         from app.workers.batch_writer import run_batch_writer
         batch_task = asyncio.create_task(run_batch_writer(), name="batch_writer")
-        logger.info("Batch writer iniciado como background task (modo desarrollo)")
+        logger.info("Batch writer embebido (RUN_EMBEDDED_BATCH=true)")
+    else:
+        logger.info(
+            "Batch writer embebido desactivado — usar servicio batch : docker compose",
+            run_embedded_batch=run_embedded,
+            app_env=settings.app_env,
+        )
 
     logger.info("ZTRACK API lista para recibir telemetría", port=settings.app_port)
 

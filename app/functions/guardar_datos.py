@@ -9,6 +9,7 @@ from typing import Optional
 
 from pymongo import ReturnDocument
 
+from app.core.config import get_settings
 from app.core.datetime_utils import server_now
 from app.core.logging import get_logger
 from app.core.metrics import (
@@ -94,16 +95,24 @@ async def guardar_datos(
                 tipo=tipo_dispositivo,
             )
 
-    # ── 2. Sincronizar dispositivos + despachar comando (en paralelo) ───────
-    _, comando = await asyncio.gather(
-        _sync_dispositivos(
-            imei=imei,
-            ztrack_data=ztrack_data,
-            secured=secured,
-            tipo=tipo_dispositivo,
-        ),
-        _get_and_dispatch_command(imei=imei, tipo=tipo_dispositivo),
+    # ── 2. Despachar comando siempre; sync dispositivos con throttle Redis ─
+    # Con ~300 IMEIs, sync Mongo en cada trama satura I/O. Se amortigua por TTL.
+    settings = get_settings()
+    do_sync = await redis_service.should_sync_dispositivo(
+        tipo_dispositivo, imei, settings.device_sync_ttl_seconds
     )
+    if do_sync:
+        _, comando = await asyncio.gather(
+            _sync_dispositivos(
+                imei=imei,
+                ztrack_data=ztrack_data,
+                secured=secured,
+                tipo=tipo_dispositivo,
+            ),
+            _get_and_dispatch_command(imei=imei, tipo=tipo_dispositivo),
+        )
+    else:
+        comando = await _get_and_dispatch_command(imei=imei, tipo=tipo_dispositivo)
 
     return comando
 

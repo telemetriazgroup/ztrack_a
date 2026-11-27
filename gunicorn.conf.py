@@ -19,9 +19,14 @@ reload = _is_development
 preload_app = not _is_development
 
 # ── Workers ──────────────────────────────────────────────────────────────────
-# Desarrollo: 1 worker para reload | Producción: (2 x CPUs) + 1
+# Desarrollo: 1 worker para reload
+# Producción: acotado para ~300 IMEIs (evitar 2×CPU+1 en hosts con muchos cores)
+# Override: GUNICORN_WORKERS=2..4 recomendado
 workers = 1 if _is_development else int(
-    os.environ.get("GUNICORN_WORKERS", (multiprocessing.cpu_count() * 2) + 1)
+    os.environ.get(
+        "GUNICORN_WORKERS",
+        str(min(4, max(2, multiprocessing.cpu_count()))),
+    )
 )
 worker_class = "uvicorn.workers.UvicornWorker"
 worker_connections = 1000

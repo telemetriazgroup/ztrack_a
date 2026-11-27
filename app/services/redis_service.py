@@ -24,7 +24,9 @@ DLQ_KEY = "ztrack:telemetry:dlq"
 AUTH_CACHE_PREFIX = "ztrack:auth:"
 # Índice de IMEIs vistos por tipo (TermoKing / Tunel) para búsqueda parcial en /live/
 IMEI_SET_PREFIX = "ztrack:imeis:"
+SYNC_THROTTLE_PREFIX = "ztrack:sync:"
 MIN_PARCIAL_LEN_IMEI = 5
+BATCH_HEARTBEAT_KEY = "ztrack:batch:heartbeat"
 
 
 async def connect() -> None:
@@ -155,6 +157,46 @@ async def register_imei_tipo(tipo: str, imei: str) -> None:
         await _client.sadd(f"{IMEI_SET_PREFIX}{tipo}", imei.strip())
     except RedisError:
         pass
+
+
+async def should_sync_dispositivo(tipo: str, imei: str, ttl_seconds: int) -> bool:
+    """
+    True si toca sincronizar dispositivos/catálogo para este IMEI.
+    Usa SET NX + TTL en Redis: con 300 IMEIs evita update_one en cada trama.
+    """
+    if ttl_seconds <= 0 or not imei or _client is None:
+        return True
+    key = f"{SYNC_THROTTLE_PREFIX}{tipo}:{imei.strip()}"
+    try:
+        # SET NX EX → True solo la primera vez en la ventana TTL
+        ok = await _client.set(key, "1", nx=True, ex=ttl_seconds)
+        return bool(ok)
+    except RedisError:
+        return True
+
+
+async def touch_batch_heartbeat() -> None:
+    """Marca actividad del batch_writer (para healthcheck / watchdog)."""
+    if _client is None:
+        return
+    import time
+    try:
+        await _client.set(BATCH_HEARTBEAT_KEY, str(time.time()), ex=120)
+    except RedisError:
+        pass
+
+
+async def batch_heartbeat_ok(max_age_seconds: int = 90) -> bool:
+    if _client is None:
+        return False
+    import time
+    try:
+        raw = await _client.get(BATCH_HEARTBEAT_KEY)
+        if not raw:
+            return False
+        return (time.time() - float(raw)) <= max_age_seconds
+    except Exception:
+        return False
 
 
 async def buscar_imeis_parciales(tipo: str, fragmento: str, limit: int = 40) -> list[str]:

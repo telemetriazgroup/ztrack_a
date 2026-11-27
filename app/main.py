@@ -133,12 +133,14 @@ def create_app() -> FastAPI:
     from app.routes.starcool import router as StarcoolRouter
     from app.routes.dashboard_api import router as DashboardRouter
     from app.routes.cerro_prieto_api import router as CerroPrietoRouter
+    from app.routes.jobs_api import router as JobsRouter
 
     app.include_router(TermoKingRouter, tags=["TermoKing"], prefix="/TermoKing")
     app.include_router(TunelRouter, tags=["Tunel"], prefix="/Tunel")
     app.include_router(StarcoolRouter, tags=["Starcool"], prefix="/Starcool")
     app.include_router(DashboardRouter)
     app.include_router(CerroPrietoRouter)
+    app.include_router(JobsRouter)
 
     # ── Panel web de flota (estático) ────────────────────────────────────────
     dashboard_dir = Path(__file__).resolve().parent / "static" / "dashboard"
@@ -155,6 +157,14 @@ def create_app() -> FastAPI:
             "/cerro-prieto",
             StaticFiles(directory=str(cerro_prieto_dir), html=True),
             name="cerro_prieto",
+        )
+
+    jobs_dir = Path(__file__).resolve().parent / "static" / "jobs"
+    if jobs_dir.is_dir():
+        app.mount(
+            "/jobs",
+            StaticFiles(directory=str(jobs_dir), html=True),
+            name="jobs",
         )
 
     # ── Root — redirige al panel o mensaje API ─────────────────────────────

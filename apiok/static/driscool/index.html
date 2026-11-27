@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Driscoll — Monitoreo Túnel</title>
+  <link rel="stylesheet" href="/driscool/static/styles.css" />
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chartjs-adapter-date-fns@3.0.0/dist/chartjs-adapter-date-fns.bundle.min.js"></script>
+  <script src="https://cdn.sheetjs.com/xlsx-0.20.1/package/dist/xlsx.full.min.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-brand">
+      <span class="brand-icon">❄</span>
+      <div>
+        <h1>Driscoll — Monitoreo</h1>
+        <p class="subtitle">PROYECTO_TUNEL_OB · GENERAL_live</p>
+      </div>
+    </div>
+    <div class="topbar-actions">
+      <button id="btn-refresh-live" class="btn btn-ghost" type="button">Actualizar live</button>
+      <span id="live-updated" class="meta-text"></span>
+    </div>
+  </header>
+
+  <main class="layout">
+    <aside class="sidebar">
+      <section class="panel">
+        <h2>Dispositivos</h2>
+        <div id="device-list" class="device-list"></div>
+      </section>
+
+      <section class="panel">
+        <h2>Rango de fechas</h2>
+        <div class="form-group">
+          <label for="fecha-inicio">Desde</label>
+          <input type="datetime-local" id="fecha-inicio" />
+        </div>
+        <div class="form-group">
+          <label for="fecha-fin">Hasta</label>
+          <input type="datetime-local" id="fecha-fin" />
+        </div>
+        <div class="btn-row">
+          <button id="btn-12h" class="btn btn-ghost" type="button">Últimas 12 h</button>
+          <button id="btn-buscar" class="btn btn-primary" type="button">Buscar</button>
+        </div>
+      </section>
+
+      <section class="panel">
+        <h2>Etiquetas a graficar</h2>
+        <div id="tag-checkboxes" class="tag-grid"></div>
+        <div class="btn-row">
+          <button id="btn-tags-all" class="btn btn-ghost" type="button">Todas</button>
+          <button id="btn-tags-none" class="btn btn-ghost" type="button">Ninguna</button>
+        </div>
+      </section>
+    </aside>
+
+    <div class="content">
+      <section class="panel live-panel">
+        <div class="panel-header">
+          <h2>Estado en vivo</h2>
+          <span id="live-summary" class="badge"></span>
+        </div>
+        <div id="live-cards" class="live-grid"></div>
+      </section>
+
+      <section class="panel">
+        <div class="panel-header">
+          <h2 id="detail-title">Seleccione un dispositivo</h2>
+          <div class="panel-actions">
+            <span id="range-label" class="meta-text"></span>
+            <span id="total-label" class="badge badge-muted"></span>
+            <button id="btn-excel" class="btn btn-success" type="button" disabled>Descargar Excel</button>
+          </div>
+        </div>
+        <div class="chart-wrap">
+          <canvas id="chart-canvas"></canvas>
+        </div>
+      </section>
+
+      <section class="panel">
+        <div class="panel-header">
+          <h2>Tabla de datos</h2>
+        </div>
+        <div class="table-wrap">
+          <table id="data-table">
+            <thead></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+        <p id="empty-msg" class="empty-msg hidden">Sin registros en el rango seleccionado.</p>
+      </section>
+    </div>
+  </main>
+
+  <div id="toast" class="toast hidden"></div>
+
+  <script src="/driscool/static/app.js"></script>
+</body>
+</html>

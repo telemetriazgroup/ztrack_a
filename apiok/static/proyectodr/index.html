@@ -1,0 +1,367 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>TUNEL ZTRACK — Túnel Planta</title>
+  <link rel="stylesheet" href="/proyectodr/static/styles.css" />
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chartjs-adapter-date-fns@3.0.0/dist/chartjs-adapter-date-fns.bundle.min.js"></script>
+  <script src="https://cdn.sheetjs.com/xlsx-0.20.1/package/dist/xlsx.full.min.js"></script>
+</head>
+<body>
+  <div id="login-screen" class="login-screen">
+    <div class="login-wrap">
+      <div class="login-lang">
+        <label for="login-lang" data-i18n="lang">Idioma</label>
+        <select id="login-lang" class="pref-select">
+          <option value="es">Español</option>
+          <option value="en">English</option>
+        </select>
+      </div>
+      <form id="login-form" class="login-card">
+        <div class="login-brand">
+          <span class="brand-icon">🏭</span>
+          <h1 data-i18n="loginTitle">TUNEL ZTRACK</h1>
+          <p data-i18n="loginSubtitle">Monitoreo Túnel Planta · DRISCOLL</p>
+        </div>
+        <div class="login-device-time">
+          <span class="login-device-label" data-i18n="loginYourTime">Hora de su dispositivo</span>
+          <strong id="login-device-datetime">—</strong>
+        </div>
+        <div class="form-group">
+          <label for="login-user" data-i18n="user">Usuario</label>
+          <input type="text" id="login-user" autocomplete="username" />
+        </div>
+        <div class="form-group">
+          <label for="login-pass" data-i18n="password">Contraseña</label>
+          <input type="password" id="login-pass" autocomplete="current-password" />
+        </div>
+        <button type="submit" class="btn btn-primary btn-block" data-i18n="enter">Ingresar</button>
+        <p class="login-hint" data-i18n="loginHint">Acceso figurativo · visualización GMT-7 · datos GMT-5</p>
+      </form>
+    </div>
+  </div>
+
+  <div id="app-shell" class="hidden">
+    <header class="topbar">
+      <div class="topbar-brand">
+        <span class="brand-icon">🏭</span>
+        <div>
+          <h1 data-i18n="appTitle">TUNEL ZTRACK — Túnel Planta</h1>
+          <p class="subtitle">PROYECTO_DR · <span id="tz-label">GMT-7</span> · <span id="unit-label">°F</span> · <span data-i18n="dataTzNote">datos GMT-5</span></p>
+        </div>
+      </div>
+      <div class="topbar-actions">
+        <div class="pref-group">
+          <label for="app-lang" data-i18n="lang">Idioma</label>
+          <select id="app-lang" class="pref-select">
+            <option value="es">Español</option>
+            <option value="en">English</option>
+          </select>
+        </div>
+        <div class="pref-group">
+          <label for="temp-unit" data-i18n="temp">Temp.</label>
+          <select id="temp-unit" class="pref-select">
+            <option value="F">°F Fahrenheit</option>
+            <option value="C">°C Celsius</option>
+          </select>
+        </div>
+        <div class="pref-group">
+          <label for="tz-offset" data-i18n="zone">Zona</label>
+          <select id="tz-offset" class="pref-select"></select>
+        </div>
+        <button id="btn-refresh-live" class="btn btn-ghost" type="button" data-i18n="refreshLive">Actualizar live</button>
+        <button id="btn-layout-edit" class="btn btn-ghost hidden" type="button" data-i18n="editLayout">Editar plano</button>
+        <button id="btn-layout-save" class="btn btn-primary hidden" type="button" data-i18n="saveLayout">Guardar plano</button>
+        <button id="btn-layout-reset" class="btn btn-ghost hidden" type="button" data-i18n="resetLayout">Restaurar plano</button>
+        <span id="super-badge" class="badge badge-super hidden" data-i18n="superUser">Superusuario</span>
+        <button id="btn-config" class="btn btn-ghost" type="button" data-i18n="settings">Configuración</button>
+        <button id="btn-logout" class="btn btn-ghost" type="button" data-i18n="logout">Salir</button>
+        <span id="live-updated" class="meta-text"></span>
+      </div>
+    </header>
+
+    <div id="report-job-bar" class="report-job-bar hidden" role="status" aria-live="polite">
+      <div class="report-job-bar-inner">
+        <span class="report-job-label" data-i18n="massReportRunning">Reporte masivo en proceso</span>
+        <span id="report-job-message" class="report-job-message">—</span>
+        <div class="report-job-track" aria-hidden="true">
+          <div id="report-job-fill" class="report-job-fill" style="width: 0%"></div>
+        </div>
+        <span id="report-job-percent" class="report-job-percent">0%</span>
+        <button id="btn-report-job-reports" type="button" class="btn btn-ghost btn-sm hidden" data-i18n="reportsAvailable">Reportes</button>
+        <button id="btn-report-job-cancel" type="button" class="btn btn-ghost btn-sm" data-i18n="massReportCancel">Cancelar reporte</button>
+      </div>
+    </div>
+
+    <main class="layout">
+      <aside class="sidebar">
+        <section class="panel">
+          <h2 data-i18n="devices">Dispositivos</h2>
+          <div id="device-list" class="device-list"></div>
+        </section>
+
+        <section class="panel">
+          <h2><span data-i18n="dateRange">Rango de fechas</span> (<span id="tz-label-side">GMT-7</span>)</h2>
+          <div class="form-group">
+            <label for="fecha-inicio" data-i18n="from">Desde</label>
+            <input type="datetime-local" id="fecha-inicio" />
+          </div>
+          <div class="form-group">
+            <label for="fecha-fin" data-i18n="to">Hasta</label>
+            <input type="datetime-local" id="fecha-fin" />
+          </div>
+          <div class="btn-row">
+            <button id="btn-12h" class="btn btn-ghost" type="button" data-i18n="last12h">Últimas 12 h</button>
+            <button id="btn-buscar" class="btn btn-primary" type="button" data-i18n="search">Buscar</button>
+          </div>
+        </section>
+
+        <section class="panel">
+          <h2 data-i18n="chartTags">Etiquetas a graficar</h2>
+          <div id="tag-checkboxes" class="tag-grid"></div>
+          <div class="btn-row">
+            <button id="btn-tags-all" class="btn btn-ghost" type="button" data-i18n="allTags">Todas</button>
+            <button id="btn-tags-none" class="btn btn-ghost" type="button" data-i18n="noTags">Ninguna</button>
+          </div>
+        </section>
+        <section id="sector-panel" class="panel sector-panel hidden">
+          <h2 data-i18n="sectorNames">Nombres de sectores</h2>
+          <p class="config-note" data-i18n="sectorNamesHint">Visible en el plano y en la barra de zonas. Guardar con «Guardar plano».</p>
+          <div class="sector-fields" id="sector-fields"></div>
+          <h2 data-i18n="planProportions">Proporciones del plano</h2>
+          <div class="form-group">
+            <label for="prop-pretunel-col" data-i18n="propPretunel">Ancho Pre-túnel</label>
+            <input type="range" id="prop-pretunel-col" min="0.8" max="2.2" step="0.05" value="1.45" />
+          </div>
+          <div class="form-group">
+            <label for="prop-pretunel-min" data-i18n="propPretunelMin">Mínimo px Pre-túnel</label>
+            <input type="range" id="prop-pretunel-min" min="120" max="240" step="4" value="160" />
+          </div>
+          <div class="form-group">
+            <label for="prop-right-col" data-i18n="propRight">Ancho columna derecha</label>
+            <input type="range" id="prop-right-col" min="0.6" max="1.4" step="0.05" value="0.9" />
+          </div>
+          <div class="form-group">
+            <label for="layout-plan-file" data-i18n="layoutPlanUpload">Imagen del plano (guardar en servidor)</label>
+            <input type="file" id="layout-plan-file" accept="image/png,image/jpeg,image/webp" />
+            <label class="report-inline-check">
+              <input type="checkbox" id="layout-plan-clear" />
+              <span data-i18n="layoutPlanClear">Quitar imagen guardada</span>
+            </label>
+          </div>
+        </section>
+        <section id="reports-panel" class="panel">
+          <div class="panel-header">
+            <h2 data-i18n="reportsAvailable">Reportes disponibles</h2>
+            <button id="btn-reports-refresh" type="button" class="btn btn-ghost btn-sm" data-i18n="refreshLive">Actualizar</button>
+          </div>
+          <p class="config-note" data-i18n="reportsAvailableHint">ZIP guardados en el servidor. Descarga por partes si el archivo es grande.</p>
+          <div id="reports-available-list" class="reports-list"></div>
+          <p id="reports-empty" class="config-meta hidden" data-i18n="reportsEmpty">No hay reportes guardados.</p>
+        </section>
+        <section id="config-panel" class="panel config-panel">
+          <h2 data-i18n="settings">Configuración</h2>
+          <p class="config-note" data-i18n="configNote">Los datos de telemetría están en GMT-5. El sistema los homologa a la zona configurada sin usar la hora de su dispositivo.</p>
+          <div class="config-info">
+            <div><span data-i18n="deviceZone">Zona del dispositivo</span>: <strong id="device-tz-label">—</strong></div>
+            <div><span data-i18n="deviceTimeNow">Hora local del dispositivo</span>: <strong id="device-time-now">—</strong></div>
+            <div><span data-i18n="dataStoredAs">Datos almacenados en</span>: <strong>GMT-5</strong></div>
+          </div>
+          <p class="config-hint" data-i18n="deviceZoneHint">Detectada al ingresar (solo referencia)</p>
+          <div class="form-group">
+            <label for="cfg-tz-offset" data-i18n="displayZone">Zona de visualización</label>
+            <select id="cfg-tz-offset" class="pref-select pref-select-block"></select>
+          </div>
+          <div class="form-group">
+            <label for="cfg-temp-unit" data-i18n="temp">Temp.</label>
+            <select id="cfg-temp-unit" class="pref-select pref-select-block">
+              <option value="F">°F Fahrenheit</option>
+              <option value="C">°C Celsius</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label for="cfg-lang" data-i18n="lang">Idioma</label>
+            <select id="cfg-lang" class="pref-select pref-select-block">
+              <option value="es">Español</option>
+              <option value="en">English</option>
+            </select>
+          </div>
+          <button id="btn-save-config" class="btn btn-primary btn-block" type="button" data-i18n="saveConfig">Guardar configuración</button>
+          <p id="config-saved-at" class="config-meta hidden"></p>
+        </section>
+      </aside>
+
+      <div class="content">
+        <section class="panel live-panel floor-panel">
+          <div class="panel-header">
+            <h2 data-i18n="plantMap">Plano de planta</h2>
+            <div class="panel-actions">
+              <button id="btn-view-plan" class="btn btn-ghost" type="button" data-i18n="viewPlan">Ver plano</button>
+              <span id="live-summary" class="badge"></span>
+              <span id="layout-hint" class="meta-text hidden" data-i18n="layoutEditHint">Arrastre un equipo a otra posición para reasignar</span>
+            </div>
+          </div>
+          <div id="zone-bar" class="zone-bar" aria-label="Sectores de planta"></div>
+          <div id="zone-detail" class="zone-detail hidden"></div>
+          <div id="floor-plan" class="floor-plan" aria-label="Plano interactivo PROYECTO DR"></div>
+          <p class="floor-legend">
+            <span class="legend-item"><span class="legend-dot reefer"></span> <span data-i18n="legendReefer">Máquina reefer</span></span>
+            <span class="legend-item"><span class="legend-dot on"></span> <span data-i18n="on">Encendido</span></span>
+            <span class="legend-item"><span class="legend-dot off"></span> <span data-i18n="off">Apagado</span></span>
+          </p>
+        </section>
+
+        <section class="panel">
+          <div class="panel-header">
+            <h2 id="detail-title" data-i18n="selectDevice">Seleccione un dispositivo</h2>
+            <div class="panel-actions">
+              <span id="range-label" class="meta-text"></span>
+              <span id="total-label" class="badge badge-muted"></span>
+              <button id="btn-mass-report" class="btn btn-ghost" type="button" data-i18n="massReport">Reporte masivo</button>
+              <button id="btn-excel" class="btn btn-success" type="button" disabled data-i18n="downloadExcel">Descargar Excel</button>
+            </div>
+          </div>
+          <div class="chart-wrap">
+            <canvas id="chart-canvas"></canvas>
+          </div>
+        </section>
+
+        <section class="panel">
+          <div class="panel-header">
+            <h2 data-i18n="dataTable">Tabla de datos</h2>
+          </div>
+          <div class="table-wrap">
+            <table id="data-table">
+              <thead></thead>
+              <tbody></tbody>
+            </table>
+          </div>
+          <p id="empty-msg" class="empty-msg hidden" data-i18n="emptyRange">Sin registros en el rango seleccionado.</p>
+        </section>
+      </div>
+    </main>
+  </div>
+
+  <div id="plan-modal" class="config-modal hidden">
+    <div class="config-modal-backdrop" id="plan-modal-backdrop"></div>
+    <div class="config-modal-card panel plan-modal-card">
+      <div class="panel-header">
+        <h2 data-i18n="viewPlan">Ver plano</h2>
+        <button id="btn-plan-close" class="btn btn-ghost" type="button" data-i18n="close">Cerrar</button>
+      </div>
+      <p class="config-note" data-i18n="viewPlanHint">Referencia de la planta · contenedores 40 pies · proporciones configurables</p>
+      <div id="plan-modal-map" class="floor-plan floor-plan-ref"></div>
+    </div>
+  </div>
+
+  <div id="config-modal" class="config-modal hidden">
+    <div class="config-modal-backdrop" id="config-modal-backdrop"></div>
+    <div class="config-modal-card panel">
+      <div class="panel-header">
+        <h2 data-i18n="settings">Configuración</h2>
+        <button id="btn-config-close" class="btn btn-ghost" type="button" data-i18n="close">Cerrar</button>
+      </div>
+      <p class="config-note" data-i18n="configNote">Los datos de telemetría están en GMT-5. El sistema los homologa a la zona configurada sin usar la hora de su dispositivo.</p>
+      <div class="config-info">
+        <div><span data-i18n="deviceZone">Zona del dispositivo</span>: <strong id="device-tz-label-modal">—</strong></div>
+        <div><span data-i18n="dataStoredAs">Datos almacenados en</span>: <strong>GMT-5</strong></div>
+      </div>
+      <div class="form-group">
+        <label for="modal-tz-offset" data-i18n="displayZone">Zona de visualización</label>
+        <select id="modal-tz-offset" class="pref-select pref-select-block"></select>
+      </div>
+      <div class="form-group">
+        <label for="modal-temp-unit" data-i18n="temp">Temp.</label>
+        <select id="modal-temp-unit" class="pref-select pref-select-block">
+          <option value="F">°F Fahrenheit</option>
+          <option value="C">°C Celsius</option>
+        </select>
+      </div>
+      <div class="form-group">
+        <label for="modal-lang" data-i18n="lang">Idioma</label>
+        <select id="modal-lang" class="pref-select pref-select-block">
+          <option value="es">Español</option>
+          <option value="en">English</option>
+        </select>
+      </div>
+      <button id="btn-save-config-modal" class="btn btn-primary btn-block" type="button" data-i18n="saveConfig">Guardar configuración</button>
+    </div>
+  </div>
+
+  <div id="report-modal" class="config-modal hidden">
+    <div class="config-modal-backdrop" id="report-modal-backdrop"></div>
+    <div class="config-modal-card panel report-modal-card">
+      <div class="panel-header">
+        <h2 data-i18n="massReportTitle">Reporte masivo de datos</h2>
+        <button id="btn-report-close" class="btn btn-ghost" type="button" data-i18n="close">Cerrar</button>
+      </div>
+      <p class="config-note" data-i18n="massReportHint">Seleccione equipos y meses. Se descarga un ZIP con una carpeta por dispositivo y un Excel por mes. Mismos filtros de rango que las gráficas.</p>
+      <div id="report-form-body">
+      <div class="report-prefs">
+        <div class="form-group">
+          <label for="report-tz-offset" data-i18n="displayZone">Zona de visualización</label>
+          <select id="report-tz-offset" class="pref-select pref-select-block"></select>
+        </div>
+        <div class="form-group">
+          <label for="report-temp-unit" data-i18n="temp">Temp.</label>
+          <select id="report-temp-unit" class="pref-select pref-select-block">
+            <option value="F">°F Fahrenheit</option>
+            <option value="C">°C Celsius</option>
+          </select>
+        </div>
+      </div>
+      <div class="report-grid">
+        <div>
+          <div class="report-section-head">
+            <h3 data-i18n="massReportDevices">Equipos</h3>
+            <div class="btn-row">
+              <button type="button" id="btn-report-dev-all" class="btn btn-ghost btn-sm" data-i18n="allTags">Todas</button>
+              <button type="button" id="btn-report-dev-none" class="btn btn-ghost btn-sm" data-i18n="noTags">Ninguna</button>
+            </div>
+          </div>
+          <div id="report-device-checks" class="report-check-grid"></div>
+        </div>
+        <div>
+          <div class="report-section-head">
+            <h3 data-i18n="massReportMonths">Meses</h3>
+            <div class="btn-row">
+              <button type="button" id="btn-report-month-all" class="btn btn-ghost btn-sm" data-i18n="allTags">Todas</button>
+              <button type="button" id="btn-report-month-none" class="btn btn-ghost btn-sm" data-i18n="noTags">Ninguna</button>
+            </div>
+          </div>
+          <div id="report-month-checks" class="report-check-grid"></div>
+        </div>
+      </div>
+      <div class="report-layout-block">
+        <h3 data-i18n="massReportLayout">Referencia de zonas (view layout)</h3>
+        <p class="config-note" data-i18n="massReportLayoutHint">Incluida en el ZIP como texto y JSON; use el plano opcional abajo si tiene imagen de planta.</p>
+        <div id="report-plan-map" class="floor-plan floor-plan-ref report-plan-map"></div>
+      </div>
+      <div class="form-group">
+        <label for="report-plan-file" data-i18n="massReportPlanUpload">Imagen opcional del plano (incluir en ZIP)</label>
+        <input type="file" id="report-plan-file" accept="image/png,image/jpeg,image/webp" />
+        <label class="report-inline-check hidden" id="report-use-saved-wrap">
+          <input type="checkbox" id="report-use-saved-plan" checked />
+          <span data-i18n="massReportUseSavedPlan">Incluir también el plano guardado en el servidor</span>
+        </label>
+      </div>
+      </div>
+      <div id="report-progress-panel" class="report-progress-panel hidden">
+        <p id="report-status" class="config-meta"></p>
+        <div class="report-job-track report-job-track-modal" aria-hidden="true">
+          <div id="report-modal-fill" class="report-job-fill" style="width: 0%"></div>
+        </div>
+        <p id="report-modal-percent" class="config-meta">0%</p>
+        <button id="btn-report-cancel" type="button" class="btn btn-ghost btn-block hidden" data-i18n="massReportCancel">Cancelar reporte</button>
+      </div>
+      <button id="btn-report-download" class="btn btn-success btn-block" type="button" data-i18n="massReportDownload">Generar y descargar ZIP</button>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+
+  <script src="/proyectodr/static/app.js"></script>
+</body>
+</html>

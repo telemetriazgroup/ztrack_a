@@ -94,6 +94,13 @@ async def health_check() -> bool:
 # El patrón bd_gene() del Guardar_Datos pasa el nombre del IMEI y esta
 # función retorna la colección correspondiente.
 
+def get_database():
+    """Retorna el handle de la base Mongo (lifespan debe haber llamado connect())."""
+    if _database is None:
+        raise RuntimeError("MongoDB no conectado — llamar connect() en lifespan")
+    return _database
+
+
 def collection(name: str):
     """
     Retorna una colección MongoDB por nombre.

@@ -41,9 +41,13 @@ class Settings(BaseSettings):
     redis_auth_cache_ttl: int = 300
 
     # Batch Writer
-    batch_size: int = 50
+    batch_size: int = 100
     batch_timeout_seconds: float = 2.0
     batch_worker_sleep_on_empty: float = 0.1
+
+    # Sync dispositivos: no actualizar Mongo en cada trama (ahorra I/O con ~300 IMEIs)
+    # 0 = sync siempre; default 45s entre syncs por IMEI (comando se despacha siempre)
+    device_sync_ttl_seconds: int = Field(default=45, validation_alias="DEVICE_SYNC_TTL_SECONDS")
 
     # Seguridad
     enable_auth: bool = False      # False por defecto: compatibilidad con dispositivos legacy

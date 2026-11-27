@@ -125,6 +125,7 @@ async def run_batch_writer() -> None:
 
     while not _shutdown:
         try:
+            await redis_service.touch_batch_heartbeat()
             documents = await redis_service.dequeue_batch(
                 batch_size=settings.batch_size,
                 timeout=settings.batch_timeout_seconds,

@@ -16,9 +16,11 @@ from apiok.routes.unidos import router as UnidosRouter
 from apiok.routes.driscool import router as DriscoolRouter
 from apiok.routes.proyectodr import router as ProyectodrRouter
 from apiok.routes.starcool import router as StarcoolRouter
+from apiok.routes.jobs_api import router as JobsRouter
 
 _STATIC_DRISCOOL = Path(__file__).resolve().parent / "static" / "driscool"
 _STATIC_PROYECTODR = Path(__file__).resolve().parent / "static" / "proyectodr"
+_STATIC_JOBS = Path(__file__).resolve().parent / "static" / "jobs"
 
 app = FastAPI(
     title="ZTRACK API FullRest",
@@ -47,6 +49,7 @@ app.include_router(UnidosRouter     , tags=["Unidos"]     , prefix="/Unidos")
 app.include_router(DriscoolRouter    , tags=["Driscool"]   , prefix="/driscool")
 app.include_router(ProyectodrRouter  , tags=["ProyectoDR"] , prefix="/proyectodr")
 app.include_router(StarcoolRouter    , tags=["Starcool"]   , prefix="/Starcool")
+app.include_router(JobsRouter)
 app.mount(
     "/driscool/static",
     StaticFiles(directory=str(_STATIC_DRISCOOL)),
@@ -57,6 +60,12 @@ app.mount(
     StaticFiles(directory=str(_STATIC_PROYECTODR)),
     name="proyectodr-static",
 )
+if _STATIC_JOBS.is_dir():
+    app.mount(
+        "/jobs",
+        StaticFiles(directory=str(_STATIC_JOBS), html=True),
+        name="jobs",
+    )
 
 
 @app.get("/", tags=["Root"])
@@ -64,7 +73,9 @@ async def read_root():
     return {
         "message": "ZTRACK APIOK (ex apiztrackok) on :9051",
         "ingest": "disabled — use :9050 for POST telemetry",
-        "jobs_monitor": "http://localhost:9050/jobs/",
+        "jobs_monitor": "http://localhost:9051/jobs/",
+        "docs": "http://localhost:9051/docs",
+        "replaces": "apiztrackok (detener el proyecto original; usar este servicio)",
     }
 
 

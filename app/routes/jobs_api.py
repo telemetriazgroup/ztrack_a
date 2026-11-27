@@ -1,62 +1,22 @@
 """
-API de monitor de jobs de procesamiento (lee processor_jobs en la misma Mongo).
-Expuesto en :9050 — el worker real corre en :9051 (apiok).
+Compatibilidad :9050 → jobs viven en :9051 (apiok).
+
+Los procesos pesados y el serial UI están en apiok.
+Aquí solo redirigimos para no romper bookmarks.
 """
-from __future__ import annotations
-
-from typing import Any, Optional
-
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter
 from fastapi.responses import RedirectResponse
-
-from app.database.mongodb import get_database
 
 router = APIRouter(prefix="/api/jobs", tags=["Jobs"])
 
-JOBS = "processor_jobs"
-EVENTS = "processor_job_events"
-
-
-def _serialize(doc: dict[str, Any]) -> dict[str, Any]:
-    out = dict(doc)
-    out.pop("_id", None)
-    for k, v in list(out.items()):
-        if hasattr(v, "isoformat"):
-            out[k] = v.isoformat()
-    return out
+APIOK_JOBS_UI = "http://localhost:9051/jobs/"
+APIOK_JOBS_API = "http://localhost:9051/api/jobs/list"
 
 
 @router.get("")
-async def jobs_redirect():
-    return RedirectResponse(url="/jobs/", status_code=302)
-
-
+@router.get("/")
 @router.get("/list")
-async def list_jobs(
-    limit: int = Query(50, ge=1, le=200),
-    status: Optional[str] = Query(None),
-):
-    db = get_database()
-    q: dict[str, Any] = {}
-    if status:
-        q["status"] = status
-    cursor = db[JOBS].find(q).sort("created_at", -1).limit(limit)
-    rows = [_serialize(d) async for d in cursor]
-    return {"jobs": rows, "count": len(rows)}
-
-
 @router.get("/{job_id}")
-async def get_job(job_id: str):
-    db = get_database()
-    doc = await db[JOBS].find_one({"job_id": job_id})
-    if not doc:
-        raise HTTPException(status_code=404, detail="Job no encontrado")
-    return _serialize(doc)
-
-
 @router.get("/{job_id}/events")
-async def get_job_events(job_id: str, limit: int = Query(200, ge=1, le=1000)):
-    db = get_database()
-    cursor = db[EVENTS].find({"job_id": job_id}).sort("ts", 1).limit(limit)
-    rows = [_serialize(d) async for d in cursor]
-    return {"job_id": job_id, "events": rows, "count": len(rows)}
+async def redirect_jobs_to_apiok():
+    return RedirectResponse(url=APIOK_JOBS_UI, status_code=307)

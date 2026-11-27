@@ -532,8 +532,8 @@ La suite automatizada refleja deuda técnica (20 fallos por expectativas antigua
 
 | Puerto | Contenedor | Rol |
 |--------|------------|-----|
-| **9050** | `ztrack_api` | Ingesta Redis→Mongo, dashboard, Cerro Prieto, `/health`, `/metrics`, **panel jobs** `/jobs/` |
-| **9051** | `ztrack_apiok` | Código `apiok/` (ex apiztrackok): Madurador, Driscool, ProyectoDR, Comandos, Unidos, jobs `procesar_*` / `PreTermoking` |
+| **9050** | `ztrack_api` | Ingesta Redis→Mongo, dashboard, Cerro Prieto, `/health`, `/metrics` |
+| **9051** | `ztrack_apiok` | Ex **apiztrackok** completo: Madurador, Driscool, ProyectoDR, Comandos, Unidos, jobs `procesar_*` / `PreTermoking` + **panel serial** `/jobs/` |
 | — | `ztrack_batch` + `ztrack_redis` | Persistencia asíncrona de tramas crudas |
 
 **Misma Mongo:** `MONGO_DETAILS_OK` + `BD_DETAILS_OK` compartidos.
@@ -551,7 +551,8 @@ Endpoints pesados en `:9051` encolan trabajo durable (`processor_jobs` / `proces
 - `?wait=1`: espera el resultado (compatibilidad cron)
 - `?limite=N` en decode TK/Túnel (default 500)
 
-Monitor UI: http://localhost:9050/jobs/ · API `GET /api/jobs/list`
+Monitor UI: http://localhost:9051/jobs/ · API `GET http://localhost:9051/api/jobs/list`  
+(`:9050/jobs/` solo redirige a `:9051`.)
 
 ### Levantar stack unificado
 
@@ -599,7 +600,7 @@ Archivos clave: `apiok/`, `Dockerfile.apiok`, `requirements.apiok.txt`, servicio
 ```
 
 4. Perfil Docker opcional: `docker compose --profile ops up -d` (servicio `watchdog`).
-5. Monitor jobs: http://localhost:9050/jobs/ — ver `timeout` / `stalled` y re-lanzar cron.
+5. Monitor jobs: http://localhost:9051/jobs/ — ver `timeout` / `stalled` y re-lanzar cron.
 
 ### Variables clave (.env)
 

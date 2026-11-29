@@ -21,6 +21,7 @@ services:
     volumes:
       # Montar código para que --reload detecte cambios
       - .:/app
+      - ztrack_a_serial_data:/data
     ports:
       - "9050:9050"
     environment:
@@ -33,6 +34,7 @@ services:
       # Redis: servicio interno (puerto 6379 dentro de la red Docker)
       REDIS_HOST: redis
       REDIS_PORT: 6379
+      SERIAL_DATA_DIR: /data
     depends_on:
       redis:
         condition: service_healthy
@@ -120,3 +122,4 @@ services:
 volumes:
   redis_data:
   grafana_data:
+  ztrack_a_serial_data:

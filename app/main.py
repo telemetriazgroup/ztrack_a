@@ -20,6 +20,7 @@ USO DIRECTO (desarrollo):
     uvicorn app.main:app --reload --port 9050
 """
 import asyncio
+import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import AsyncGenerator
@@ -29,8 +30,21 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 
+from app import serial_log as slog
 from app.core.config import get_settings
 from app.core.logging import get_logger, setup_logging
+
+SKIP_SERIAL_PREFIXES = (
+    "/serial",
+    "/health",
+    "/metrics",
+    "/docs",
+    "/redoc",
+    "/openapi.json",
+    "/favicon",
+    "/dashboard",
+    "/cerro-prieto",
+)
 
 # Configurar logging antes que todo
 setup_logging()
@@ -58,6 +72,12 @@ async def lifespan(app: FastAPI) -> AsyncGenerator:
         port=settings.app_port,
         auth_enabled=settings.enable_auth,
     )
+
+    try:
+        slog.init_serial_db()
+        logger.info("Serial SQLite listo", path=slog.DB_PATH)
+    except Exception as e:
+        logger.warning("Serial SQLite no disponible", error=str(e))
 
     # ── Conectar Redis (buffer de escrituras) ────────────────────────────────
     try:
@@ -133,12 +153,65 @@ def create_app() -> FastAPI:
     from app.routes.starcool import router as StarcoolRouter
     from app.routes.dashboard_api import router as DashboardRouter
     from app.routes.cerro_prieto_api import router as CerroPrietoRouter
+    from app.routes.serial import router as SerialRouter
+
+    # Middleware: registra cada hit HTTP en serial SQLite + SSE
+    @app.middleware("http")
+    async def serial_middleware(request: Request, call_next):
+        path = request.url.path
+        skip = any(path.startswith(p) for p in SKIP_SERIAL_PREFIXES) or path == "/"
+        started = time.perf_counter()
+        body_preview = ""
+        if not skip and request.method in ("POST", "PUT", "PATCH"):
+            try:
+                raw = await request.body()
+                body_preview = raw.decode("utf-8", errors="replace")[:2000]
+
+                async def receive():
+                    return {"type": "http.request", "body": raw, "more_body": False}
+
+                request = Request(request.scope, receive)
+            except Exception:
+                body_preview = ""
+
+        error = ""
+        status = 500
+        try:
+            response = await call_next(request)
+            status = response.status_code
+            return response
+        except Exception as e:
+            error = str(e)
+            status = 500
+            return JSONResponse(
+                status_code=500,
+                content={"error": "internal_error", "detail": error},
+            )
+        finally:
+            if not skip:
+                duration_ms = round((time.perf_counter() - started) * 1000, 2)
+                ok = status < 400 and not error
+                try:
+                    slog.insert_log(
+                        method=request.method,
+                        path=path,
+                        route_tag=slog.route_tag_from_path(path),
+                        status=status,
+                        duration_ms=duration_ms,
+                        client_ip=request.client.host if request.client else "",
+                        request_preview=body_preview,
+                        error=error,
+                        ok=ok,
+                    )
+                except Exception as log_err:
+                    logger.warning("No se pudo escribir serial_log", error=str(log_err))
 
     app.include_router(TermoKingRouter, tags=["TermoKing"], prefix="/TermoKing")
     app.include_router(TunelRouter, tags=["Tunel"], prefix="/Tunel")
     app.include_router(StarcoolRouter, tags=["Starcool"], prefix="/Starcool")
     app.include_router(DashboardRouter)
     app.include_router(CerroPrietoRouter)
+    app.include_router(SerialRouter, tags=["serial"])
 
     # ── Panel web de flota (estático) ────────────────────────────────────────
     dashboard_dir = Path(__file__).resolve().parent / "static" / "dashboard"

@@ -148,6 +148,7 @@ sudo systemctl start ztrack_api ztrack_batch
 
 Con `APP_ENV=development`:
 - Swagger en `http://localhost:9050/docs`
+- Serial de rutas en vivo: `http://localhost:9050/serial`
 - **Reload automático** al cambiar código (tanto con `python main.py` como con `gunicorn`)
 
 ---

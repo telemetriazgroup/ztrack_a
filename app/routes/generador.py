@@ -4,10 +4,11 @@ app/routes/generador.py
 Rutas del módulo Generador.
 Colecciones: G_{imei}_MM_YYYY, G_dispositivos_MM_YYYY, G_control_MM_YYYY.
 """
-from typing import Annotated
+from typing import Annotated, Optional
 
-from fastapi import APIRouter, Body, Depends, HTTPException
+from fastapi import APIRouter, Body, Depends, HTTPException, Request
 from fastapi.encoders import jsonable_encoder
+from fastapi.security import APIKeyHeader
 
 from app.core.datetime_utils import server_now
 from app.functions.generador import (
@@ -29,19 +30,26 @@ from app.models.generador import (
     GeneradorDispositivosRangoSchema,
 )
 from app.models.common import ResponseModel, BusquedaSchema, ComandoSchema
-from app.middleware.auth import DeviceAuthResult, make_progressive_auth
+from app.middleware.auth import evaluate_progressive_auth
+from app.routes.ingest_body import parse_telemetry_body
 from app.services.generador_forward import programar_reenvio_generador
 
 router = APIRouter()
-_generador_auth = make_progressive_auth(GeneradorSchema, "Generador")
+_api_key_header = APIKeyHeader(name="X-Device-Key", auto_error=False)
 
 
 @router.post("/", response_description="Datos Generador agregados a la base de datos.")
 async def add_data(
-    datos: GeneradorSchema = Body(...),
-    device: DeviceAuthResult = Depends(_generador_auth),
+    request: Request,
+    api_key: Optional[str] = Depends(_api_key_header),
 ):
     """Recepción de telemetría Generador (G_{imei}_MM_YYYY)."""
+    datos = await parse_telemetry_body(request, GeneradorSchema)
+    device = await evaluate_progressive_auth(
+        imei=datos.i,
+        api_key=api_key,
+        tipo_dispositivo="Generador",
+    )
     programar_reenvio_generador(datos.model_dump(mode="json"))
     received_at = server_now()
     doc = datos.to_mongo_document(received_at=received_at, secured=device.secured)

@@ -4,10 +4,11 @@ app/routes/datos.py
 Rutas del módulo Datos.
 Colecciones: D_{imei}_MM_YYYY, D_dispositivos_MM_YYYY, D_control_MM_YYYY.
 """
-from typing import Annotated
+from typing import Annotated, Optional
 
-from fastapi import APIRouter, Body, Depends, HTTPException
+from fastapi import APIRouter, Body, Depends, HTTPException, Request
 from fastapi.encoders import jsonable_encoder
+from fastapi.security import APIKeyHeader
 
 from app.core.datetime_utils import server_now
 from app.functions.datos import (
@@ -29,18 +30,25 @@ from app.models.datos import (
     DatosDispositivosRangoSchema,
 )
 from app.models.common import ResponseModel, BusquedaSchema, ComandoSchema
-from app.middleware.auth import DeviceAuthResult, make_progressive_auth
+from app.middleware.auth import evaluate_progressive_auth
+from app.routes.ingest_body import parse_telemetry_body
 
 router = APIRouter()
-_datos_auth = make_progressive_auth(DatosSchema, "Datos")
+_api_key_header = APIKeyHeader(name="X-Device-Key", auto_error=False)
 
 
 @router.post("/", response_description="Datos agregados a la base de datos.")
 async def add_data(
-    datos: DatosSchema = Body(...),
-    device: DeviceAuthResult = Depends(_datos_auth),
+    request: Request,
+    api_key: Optional[str] = Depends(_api_key_header),
 ):
     """Recepción de telemetría Datos (D_{imei}_MM_YYYY)."""
+    datos = await parse_telemetry_body(request, DatosSchema)
+    device = await evaluate_progressive_auth(
+        imei=datos.i,
+        api_key=api_key,
+        tipo_dispositivo="Datos",
+    )
     received_at = server_now()
     doc = datos.to_mongo_document(received_at=received_at, secured=device.secured)
     comando = await Guardar_Datos(doc, secured=device.secured)

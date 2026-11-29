@@ -59,10 +59,8 @@ services:
       dockerfile: Dockerfile.apiok
     container_name: ztrack_a_apiok
     env_file: .env
-    # Montaje de código: el usuario del host debe poder escribir en apiok/data
+    # Montaje de código + docker.sock opcional para restart worker desde /ops
     user: "0:0"
-    volumes:
-      - ./apiok:/app/apiok
     ports:
       - "9051:9051"
     environment:
@@ -76,6 +74,12 @@ services:
       APIOK_JOB_TIMEOUT_SECONDS: ${APIOK_JOB_TIMEOUT_SECONDS:-300}
       APIOK_JOB_STALE_SECONDS: ${APIOK_JOB_STALE_SECONDS:-600}
       APIOK_VERBOSE_PRINTS: ${APIOK_VERBOSE_PRINTS:-0}
+      # Reinicio de workers desde /ops (requiere docker.sock montado)
+      OPS_ALLOW_DOCKER_RESTART: ${OPS_ALLOW_DOCKER_RESTART:-0}
+      OPS_APIOK_WORKER_CONTAINERS: ztrack_a_apiok_worker_decode,ztrack_a_apiok_worker_biz
+    volumes:
+      - ./apiok:/app/apiok
+      - /var/run/docker.sock:/var/run/docker.sock
     depends_on:
       redis:
         condition: service_healthy
@@ -90,13 +94,13 @@ services:
       start_period: 40s
 
   # ----------------------------------------------------------------------------
-  # APIOK Worker — procesos pesados fuera del HTTP :9051 (anti-cuelgue)
+  # APIOK Workers — colas por dominio (decode vs negocio), fuera del HTTP :9051
   # ----------------------------------------------------------------------------
-  apiok_worker:
+  apiok_worker_decode:
     build:
       context: .
       dockerfile: Dockerfile.apiok
-    container_name: ztrack_a_apiok_worker
+    container_name: ztrack_a_apiok_worker_decode
     env_file: .env
     user: "0:0"
     command: ["python", "-m", "apiok.worker"]
@@ -110,12 +114,47 @@ services:
       APIOK_JOB_STALE_SECONDS: ${APIOK_JOB_STALE_SECONDS:-600}
       APIOK_VERBOSE_PRINTS: ${APIOK_VERBOSE_PRINTS:-0}
       APIOK_WORKER_POLL_SECONDS: ${APIOK_WORKER_POLL_SECONDS:-1}
+      APIOK_WORKER_NAME: apiok_worker_decode
+      APIOK_WORKER_DOMAINS: termoking_decode,tunel_decode,starcool_decode,termoking_pre,tunel_pre
+      APIOK_WORKER_CONCURRENCY: ${APIOK_WORKER_DECODE_CONCURRENCY:-1}
     depends_on:
       - apiok
     restart: unless-stopped
-    mem_limit: 1536m
-    cpus: "1.5"
-    # No corre HTTP; el HEALTHCHECK de la imagen apuntaría a :9051 y marcaría unhealthy
+    mem_limit: 1024m
+    cpus: "1.0"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import os; raise SystemExit(0 if os.getpid() else 1)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+
+  apiok_worker_biz:
+    build:
+      context: .
+      dockerfile: Dockerfile.apiok
+    container_name: ztrack_a_apiok_worker_biz
+    env_file: .env
+    user: "0:0"
+    command: ["python", "-m", "apiok.worker"]
+    volumes:
+      - ./apiok:/app/apiok
+    environment:
+      MONGO_DETAILS_OK: ${MONGO_DETAILS_OK:?MONGO_DETAILS_OK debe estar definido en .env}
+      BD_DETAILS_OK: ${BD_DETAILS_OK:-ztrack_db}
+      APIOK_EXTERNAL_WORKER: "1"
+      APIOK_JOB_TIMEOUT_SECONDS: ${APIOK_JOB_TIMEOUT_SECONDS:-300}
+      APIOK_JOB_STALE_SECONDS: ${APIOK_JOB_STALE_SECONDS:-600}
+      APIOK_VERBOSE_PRINTS: ${APIOK_VERBOSE_PRINTS:-0}
+      APIOK_WORKER_POLL_SECONDS: ${APIOK_WORKER_POLL_SECONDS:-1}
+      APIOK_WORKER_NAME: apiok_worker_biz
+      APIOK_WORKER_DOMAINS: driscoll,proyecto_dr,madurador_pre,madurador_pre_tk,madurador_pre_ok
+      APIOK_WORKER_CONCURRENCY: ${APIOK_WORKER_BIZ_CONCURRENCY:-1}
+    depends_on:
+      - apiok
+    restart: unless-stopped
+    mem_limit: 768m
+    cpus: "0.75"
     healthcheck:
       test: ["CMD", "python", "-c", "import os; raise SystemExit(0 if os.getpid() else 1)"]
       interval: 30s

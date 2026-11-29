@@ -35,8 +35,10 @@ async def procesar_trama_starcool_ok(
     "/dispositivos/",
     response_description="Lista general StarCool con último dato por IMEI (dispositivos_STARCOOL_OFICIAL_OK).",
 )
-async def listar_dispositivos_starcool_ok():
-    data = await listar_dispositivos_starcool_oficial()
+async def listar_dispositivos_starcool_ok(
+    view: str = Query("full", pattern="^(compact|full)$", description="compact = payload corto; full = ultimo_dato completo"),
+):
+    data = await listar_dispositivos_starcool_oficial(view=view)
     return ResponseModel(data, "Lista de dispositivos StarCool recuperada correctamente.")
 
 
@@ -44,8 +46,10 @@ async def listar_dispositivos_starcool_ok():
     "/ultimo_estado_dispositivos/",
     response_description="Alias de /dispositivos/ — resumen online/wait/offline y último dato por IMEI.",
 )
-async def ultimo_estado_dispositivos_starcool_ok():
-    data = await listar_dispositivos_starcool_oficial()
+async def ultimo_estado_dispositivos_starcool_ok(
+    view: str = Query("full", pattern="^(compact|full)$", description="compact = payload corto; full = ultimo_dato completo"),
+):
+    data = await listar_dispositivos_starcool_oficial(view=view)
     return ResponseModel(data, "Último estado por dispositivo recuperado correctamente.")
 
 

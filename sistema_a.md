@@ -534,7 +534,8 @@ La suite automatizada refleja deuda técnica (20 fallos por expectativas antigua
 |--------|------------|-----|
 | **9050** | `ztrack_a_api` | Ingesta Redis→Mongo, dashboard, Cerro Prieto, `/health`, `/metrics` |
 | **9051** | `ztrack_a_apiok` | HTTP apiok (consultas, UI `/jobs/`, encola jobs) — **no ejecuta** Procesar_Trama en el request |
-| — | `ztrack_a_apiok_worker` | Ejecuta jobs pesados en proceso aparte (anti-cuelgue de :9051) |
+| — | `ztrack_a_apiok_worker_decode` | Jobs decode TK/Túnel/Starcool (fuera de HTTP :9051) |
+| — | `ztrack_a_apiok_worker_biz` | Jobs Driscoll / ProyectoDR / Madurador |
 | — | `ztrack_a_batch` + `ztrack_a_redis` | Persistencia asíncrona de tramas crudas (único batch; API sin batch embebido) |
 
 **Misma Mongo:** `MONGO_DETAILS_OK` + `BD_DETAILS_OK` compartidos.
@@ -599,13 +600,13 @@ Archivos clave: `apiok/`, `Dockerfile.apiok`, `requirements.apiok.txt`, servicio
 **Mitigación actual:**
 
 1. `RUN_EMBEDDED_BATCH=false` en el servicio `api` → solo `ztrack_batch` escribe Redis→Mongo.
-2. `APIOK_EXTERNAL_WORKER=1` → HTTP :9051 solo encola; `ztrack_apiok_worker` ejecuta.
+2. `APIOK_EXTERNAL_WORKER=1` → HTTP :9051 solo encola; `apiok_worker_decode` + `apiok_worker_biz` ejecutan.
 3. Contenedores con `restart: unless-stopped` + healthchecks.
 4. Watchdog: [`scripts/watchdog_ztrack.sh`](scripts/watchdog_ztrack.sh)
 
 ```bash
 docker compose -f docker-compose.yml -f docker-compose.mongo.yml up -d --build
-# Debe verse: api, apiok, apiok_worker, batch, redis, …
+# Debe verse: api, apiok, apiok_worker_decode, apiok_worker_biz, batch, redis, …
 
 */2 * * * * /path/to/ztrack_a/scripts/watchdog_ztrack.sh >> /tmp/ztrack_watchdog.log 2>&1
 ```

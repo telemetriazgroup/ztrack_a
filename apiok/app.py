@@ -17,10 +17,12 @@ from apiok.routes.driscool import router as DriscoolRouter
 from apiok.routes.proyectodr import router as ProyectodrRouter
 from apiok.routes.starcool import router as StarcoolRouter
 from apiok.routes.jobs_api import router as JobsRouter
+from apiok.routes.ops_api import router as OpsRouter
 
 _STATIC_DRISCOOL = Path(__file__).resolve().parent / "static" / "driscool"
 _STATIC_PROYECTODR = Path(__file__).resolve().parent / "static" / "proyectodr"
 _STATIC_JOBS = Path(__file__).resolve().parent / "static" / "jobs"
+_STATIC_OPS = Path(__file__).resolve().parent / "static" / "ops"
 
 app = FastAPI(
     title="ZTRACK API FullRest",
@@ -50,6 +52,7 @@ app.include_router(DriscoolRouter    , tags=["Driscool"]   , prefix="/driscool")
 app.include_router(ProyectodrRouter  , tags=["ProyectoDR"] , prefix="/proyectodr")
 app.include_router(StarcoolRouter    , tags=["Starcool"]   , prefix="/Starcool")
 app.include_router(JobsRouter)
+app.include_router(OpsRouter)
 app.mount(
     "/driscool/static",
     StaticFiles(directory=str(_STATIC_DRISCOOL)),
@@ -66,6 +69,12 @@ if _STATIC_JOBS.is_dir():
         StaticFiles(directory=str(_STATIC_JOBS), html=True),
         name="jobs",
     )
+if _STATIC_OPS.is_dir():
+    app.mount(
+        "/ops",
+        StaticFiles(directory=str(_STATIC_OPS), html=True),
+        name="ops",
+    )
 
 
 @app.get("/", tags=["Root"])
@@ -74,10 +83,25 @@ async def read_root():
         "message": "ZTRACK APIOK (ex apiztrackok) on :9051",
         "ingest": "disabled — use :9050 for POST telemetry",
         "jobs_monitor": "http://localhost:9051/jobs/",
+        "ops_monitor": "http://localhost:9051/ops/",
         "jobs_execution": "apiok_worker container (HTTP stays responsive)",
         "docs": "http://localhost:9051/docs",
         "replaces": "apiztrackok (detener el proyecto original; usar este servicio)",
     }
+
+
+@app.on_event("startup")
+async def _ops_startup():
+    from apiok.ops import ensure_indexes, touch_heartbeat
+
+    try:
+        await ensure_indexes()
+    except Exception as exc:
+        print(f"[apiok] ensure_indexes: {exc}", flush=True)
+    try:
+        await touch_heartbeat("apiok_http", status="ok", detail="startup")
+    except Exception:
+        pass
 
 
 @app.get("/health", tags=["Sistema"])
@@ -88,6 +112,12 @@ async def health():
         mongo = "ok"
     except Exception as exc:
         mongo = f"error: {exc}"
+    try:
+        from apiok.ops import touch_heartbeat
+
+        await touch_heartbeat("apiok_http", status="ok" if mongo == "ok" else "degraded")
+    except Exception:
+        pass
     return {"status": "healthy" if mongo == "ok" else "degraded", "components": {"mongodb": mongo}, "port": 9051}
 
 

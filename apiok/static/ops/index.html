@@ -1,0 +1,208 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>ZTRACK — Ops :9051</title>
+  <style>
+    :root {
+      --bg: #10151c;
+      --panel: #182231;
+      --line: #2b3b4f;
+      --text: #e8eef7;
+      --muted: #8fa3bb;
+      --ok: #3ecf8e;
+      --run: #4da3ff;
+      --fail: #ff6b6b;
+      --wait: #f0c14a;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: "IBM Plex Mono", Consolas, monospace;
+      background: radial-gradient(1000px 500px at 0% 0%, #1a2740, var(--bg));
+      color: var(--text);
+      min-height: 100vh;
+    }
+    header {
+      display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between;
+      padding: 16px 20px; border-bottom: 1px solid var(--line); background: rgba(16,21,28,.9);
+      position: sticky; top: 0; backdrop-filter: blur(8px);
+    }
+    h1 { margin: 0; font-size: 1rem; letter-spacing: .04em; }
+    .meta { color: var(--muted); font-size: .8rem; }
+    .actions { display: flex; gap: 8px; flex-wrap: wrap; }
+    button, input, select {
+      background: var(--panel); color: var(--text); border: 1px solid var(--line);
+      padding: 8px 12px; border-radius: 6px; font: inherit;
+    }
+    button { cursor: pointer; }
+    button:hover { border-color: var(--run); }
+    main { padding: 14px; display: grid; gap: 12px; }
+    .grid { display: grid; grid-template-columns: repeat(4, minmax(140px, 1fr)); gap: 10px; }
+    @media (max-width: 900px) { .grid { grid-template-columns: 1fr 1fr; } }
+    .card {
+      background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px;
+    }
+    .card h2 { margin: 0 0 8px; font-size: .75rem; color: var(--muted); text-transform: uppercase; letter-spacing: .08em; }
+    .val { font-size: 1.35rem; }
+    .ok { color: var(--ok); } .bad { color: var(--fail); } .warn { color: var(--wait); }
+    table { width: 100%; border-collapse: collapse; font-size: .82rem; }
+    th, td { padding: 8px 6px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+    th { color: var(--muted); font-weight: 500; }
+    .badge { border: 1px solid var(--line); border-radius: 999px; padding: 2px 8px; font-size: .72rem; }
+    .row-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+    a { color: var(--run); }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>ZTRACK OPS · :9051</h1>
+      <div class="meta" id="meta">cargando…</div>
+    </div>
+    <div class="actions">
+      <a href="/jobs/">jobs</a>
+      <a href="/ops/ztemp.html">z_temp tests</a>
+      <button id="btnRefresh">Refresh</button>
+      <button id="btnProbe">Probe generales</button>
+      <button id="btnStale">Mark stale</button>
+      <button id="btnRestart">Restart worker</button>
+    </div>
+  </header>
+  <main>
+    <section class="grid" id="kpi"></section>
+    <section class="card">
+      <h2>Jobs recientes</h2>
+      <div id="jobs"></div>
+    </section>
+    <section class="card">
+      <h2>Dominios pausados / control</h2>
+      <div class="actions" style="margin-bottom:10px">
+        <input id="domainInput" placeholder="domain ej. termoking_decode" style="min-width:220px" />
+        <button id="btnPause">Pausar</button>
+        <button id="btnResume">Reanudar</button>
+      </div>
+      <div id="domains"></div>
+    </section>
+    <section class="card">
+      <h2>Heartbeats / watchdog</h2>
+      <div id="heartbeats"></div>
+    </section>
+    <section class="card">
+      <h2>Latencias recientes</h2>
+      <div id="latency"></div>
+    </section>
+  </main>
+  <script>
+    async function fetchJSON(url, opts) {
+      const r = await fetch(url, opts);
+      if (!r.ok) throw new Error(await r.text());
+      return r.json();
+    }
+    function badge(status) {
+      const s = String(status || '');
+      let cls = '';
+      if (['done','ok','healthy','restarted'].includes(s)) cls = 'ok';
+      else if (['failed','stalled','degraded','error'].some(x => s.includes(x))) cls = 'bad';
+      else if (['running','claimed','pending','attention','requested'].includes(s)) cls = 'warn';
+      return `<span class="badge ${cls}">${s}</span>`;
+    }
+    function render(summary) {
+      document.getElementById('meta').textContent =
+        `status=${summary.status} · ts=${summary.ts || ''} · worker=${summary.components?.apiok_worker || ''}`;
+      const counts = summary.jobs?.counts || {};
+      const fleet = summary.fleet_latest || {};
+      document.getElementById('kpi').innerHTML = `
+        <div class="card"><h2>Estado</h2><div class="val ${summary.status==='healthy'?'ok':(summary.status==='degraded'?'bad':'warn')}">${summary.status}</div></div>
+        <div class="card"><h2>Mongo</h2><div class="val">${summary.components?.mongodb || '-'}</div></div>
+        <div class="card"><h2>Jobs bloqueantes</h2><div class="val">${summary.jobs?.blocking ?? 0}</div></div>
+        <div class="card"><h2>Fleet snapshots</h2><div class="val" style="font-size:.95rem">
+          TK ${fleet.termoking?.activos ?? '-'} · TU ${fleet.tunel?.activos ?? '-'} · SC ${fleet.starcool?.activos ?? '-'}
+        </div></div>
+        <div class="card"><h2>pending</h2><div class="val">${counts.pending || 0}</div></div>
+        <div class="card"><h2>running/claimed</h2><div class="val">${(counts.running||0)+(counts.claimed||0)}</div></div>
+        <div class="card"><h2>stalled/failed</h2><div class="val">${(counts.stalled||0)+(counts.failed||0)}</div></div>
+        <div class="card"><h2>paused domains</h2><div class="val">${(summary.domains_paused||[]).length}</div></div>
+        <div class="card"><h2>workers</h2><div class="val" style="font-size:.85rem">
+          ${summary.components?.apiok_worker || '-'}
+          <div class="meta">${Object.keys(summary.components?.apiok_workers || {}).join(' · ') || ''}</div>
+        </div></div>
+      `;
+      const jobs = summary.jobs?.recent || [];
+      document.getElementById('jobs').innerHTML = `
+        <table>
+          <thead><tr><th>job</th><th>tipo</th><th>status</th><th>acciones</th></tr></thead>
+          <tbody>
+            ${jobs.map(j => `
+              <tr>
+                <td>${j.job_id}<div class="meta">${j.domain || ''}</div></td>
+                <td>${j.tipo || ''}</td>
+                <td>${badge(j.status)}</td>
+                <td class="row-actions">
+                  <button data-cancel="${j.job_id}">Cancel</button>
+                  <button data-requeue="${j.job_id}">Requeue</button>
+                </td>
+              </tr>`).join('') || '<tr><td colspan="4">Sin jobs</td></tr>'}
+          </tbody>
+        </table>`;
+      const paused = summary.domains_paused || [];
+      document.getElementById('domains').innerHTML = paused.length
+        ? `<ul>${paused.map(d => `<li>${d}</li>`).join('')}</ul>`
+        : '<div class="meta">Ningún dominio pausado</div>';
+      const hbs = summary.heartbeats || [];
+      const last = summary.last_restart;
+      document.getElementById('heartbeats').innerHTML = `
+        ${last ? `<div class="meta" style="margin-bottom:8px">último restart: ${last.status || ''} · ${last.target || ''} · ${last.created_at || ''} · ${last.reason || ''}</div>` : '<div class="meta" style="margin-bottom:8px">sin solicitudes de restart</div>'}
+        ${hbs.length ? `<table><thead><tr><th>service</th><th>status</th><th>age s</th><th>detail</th></tr></thead>
+          <tbody>${hbs.map(h => `<tr><td>${h.service}</td><td>${badge(h.status)}</td><td>${h.age_seconds ?? '-'}</td><td class="meta">${h.detail || ''} ${h.updated_at || ''}</td></tr>`).join('')}</tbody></table>`
+          : '<div class="meta">Sin heartbeats todavía.</div>'}`;
+      const lat = summary.latency_recent || [];
+      document.getElementById('latency').innerHTML = lat.length
+        ? `<table><thead><tr><th>path</th><th>ms</th><th>status</th><th>ts</th></tr></thead>
+           <tbody>${lat.map(s => `<tr><td>${s.path}</td><td>${s.ms}</td><td>${badge(s.status)}</td><td class="meta">${s.ts||''}</td></tr>`).join('')}</tbody></table>`
+        : '<div class="meta">Sin muestras. Usa “Probe generales”.</div>';
+      document.querySelectorAll('[data-cancel]').forEach(btn => btn.onclick = async () => {
+        await fetchJSON(`/api/ops/jobs/${btn.dataset.cancel}/cancel`, { method: 'POST' });
+        await load();
+      });
+      document.querySelectorAll('[data-requeue]').forEach(btn => btn.onclick = async () => {
+        await fetchJSON(`/api/ops/jobs/${btn.dataset.requeue}/requeue`, { method: 'POST' });
+        await load();
+      });
+    }
+    async function load() {
+      const summary = await fetchJSON('/api/ops/summary');
+      render(summary);
+    }
+    document.getElementById('btnRefresh').onclick = load;
+    document.getElementById('btnProbe').onclick = async () => {
+      await fetchJSON('/api/ops/probe/generales', { method: 'POST' });
+      await load();
+    };
+    document.getElementById('btnStale').onclick = async () => {
+      await fetchJSON('/api/ops/stale/mark', { method: 'POST' });
+      await load();
+    };
+    document.getElementById('btnRestart').onclick = async () => {
+      const r = await fetchJSON('/api/ops/workers/apiok_worker/restart?reason=ops%20ui', { method: 'POST' });
+      alert(`${r.status}: ${r.message || ''}`);
+      await load();
+    };
+    document.getElementById('btnPause').onclick = async () => {
+      const d = document.getElementById('domainInput').value.trim();
+      if (!d) return;
+      await fetchJSON(`/api/ops/domains/${encodeURIComponent(d)}/pause`, { method: 'POST' });
+      await load();
+    };
+    document.getElementById('btnResume').onclick = async () => {
+      const d = document.getElementById('domainInput').value.trim();
+      if (!d) return;
+      await fetchJSON(`/api/ops/domains/${encodeURIComponent(d)}/resume`, { method: 'POST' });
+      await load();
+    };
+    load();
+    setInterval(load, 10000);
+  </script>
+</body>
+</html>

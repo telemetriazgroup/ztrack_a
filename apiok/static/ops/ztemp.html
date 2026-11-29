@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>ZTRACK — Pruebas z_temp ↔ :9051</title>
+  <style>
+    :root {
+      --bg: #10151c; --panel: #182231; --line: #2b3b4f; --text: #e8eef7;
+      --muted: #8fa3bb; --ok: #3ecf8e; --fail: #ff6b6b; --warn: #f0c14a; --run: #4da3ff;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; font-family: "IBM Plex Mono", Consolas, monospace; color: var(--text);
+      background: radial-gradient(900px 420px at 10% 0%, #1a2740, var(--bg)); min-height: 100vh;
+    }
+    header {
+      display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between;
+      padding: 16px 20px; border-bottom: 1px solid var(--line); background: rgba(16,21,28,.92);
+      position: sticky; top: 0;
+    }
+    h1 { margin: 0; font-size: 1rem; }
+    .meta { color: var(--muted); font-size: .8rem; }
+    .actions { display: flex; gap: 8px; flex-wrap: wrap; }
+    button, input, textarea {
+      background: var(--panel); color: var(--text); border: 1px solid var(--line);
+      padding: 8px 12px; border-radius: 6px; font: inherit;
+    }
+    button { cursor: pointer; }
+    button:hover { border-color: var(--run); }
+    button.primary { border-color: var(--ok); }
+    main { padding: 14px; display: grid; gap: 12px; max-width: 1100px; margin: 0 auto; }
+    .card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px; }
+    .card h2 { margin: 0 0 10px; font-size: .75rem; color: var(--muted); text-transform: uppercase; letter-spacing: .08em; }
+    .ok { color: var(--ok); } .bad { color: var(--fail); } .warn { color: var(--warn); }
+    table { width: 100%; border-collapse: collapse; font-size: .8rem; }
+    th, td { padding: 7px 6px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+    th { color: var(--muted); font-weight: 500; }
+    textarea { width: 100%; min-height: 140px; }
+    a { color: var(--run); }
+    .badge { border: 1px solid var(--line); border-radius: 999px; padding: 2px 8px; font-size: .72rem; }
+    pre { white-space: pre-wrap; word-break: break-word; font-size: .75rem; color: var(--muted); max-height: 280px; overflow: auto; }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>Integración z_temp ↔ :9051</h1>
+      <div class="meta">Contrato + suite de cierre. Doc: <code>consideracion_api_9051.md</code></div>
+    </div>
+    <div class="actions">
+      <a href="/ops/">ops</a>
+      <a href="/api/ops/ztemp-contract" target="_blank">spec JSON</a>
+      <button id="btnRun" class="primary">Correr pruebas</button>
+      <button id="btnDl" disabled>Descargar JSON</button>
+    </div>
+  </header>
+  <main>
+    <section class="card">
+      <h2>Estado</h2>
+      <div id="status" class="meta">Sin correr. Pulsa “Correr pruebas”.</div>
+    </section>
+    <section class="card">
+      <h2>Resultados</h2>
+      <div id="results"><div class="meta">—</div></div>
+    </section>
+    <section class="card">
+      <h2>Evaluar JSON (pegar reporte o subir archivo)</h2>
+      <div class="actions" style="margin-bottom:10px">
+        <input type="file" id="fileIn" accept="application/json,.json" />
+        <button id="btnEval">Evaluar</button>
+      </div>
+      <textarea id="reportIn" placeholder='Pega aquí el JSON descargado…'></textarea>
+      <div id="evalOut" class="meta" style="margin-top:10px"></div>
+    </section>
+    <section class="card">
+      <h2>Checklist match z_temp</h2>
+      <ul id="checklist" class="meta"></ul>
+    </section>
+  </main>
+  <script>
+    let lastReport = null;
+    function badge(v) {
+      const cls = v === 'PASS' || v === true ? 'ok' : (v === 'WARN' ? 'warn' : 'bad');
+      return `<span class="badge ${cls}">${v}</span>`;
+    }
+    async function loadSpec() {
+      const s = await fetch('/api/ops/ztemp-contract').then(r => r.json());
+      document.getElementById('checklist').innerHTML =
+        (s.checklist_match || []).map(x => `<li>${x}</li>`).join('');
+    }
+    function renderReport(rep) {
+      lastReport = rep;
+      document.getElementById('btnDl').disabled = !rep;
+      const v = rep.verdict || '?';
+      document.getElementById('status').innerHTML =
+        `${badge(v)} · passed ${rep.summary?.passed}/${rep.summary?.total} · base ${rep.base_url} · ${rep.ts || ''}`;
+      const rows = (rep.tests || []).map(t => `
+        <tr>
+          <td>${badge(!!t.pass)}</td>
+          <td>${t.id}<div class="meta">${t.name || ''}</div></td>
+          <td>${t.ms ?? '-'} ms</td>
+          <td class="meta">${t.coverage_pct_vs_detalle != null ? 'cov '+t.coverage_pct_vs_detalle+'%' : ''}
+            ${t.ultimo_dato_fields != null ? ' fields='+t.ultimo_dato_fields : ''}
+            ${t.warn ? '<div class="warn">'+t.warn+'</div>' : ''}
+            ${(t.missing_vs_detalle||[]).length ? '<div>missing: '+(t.missing_vs_detalle.slice(0,8).join(', '))+'</div>' : ''}
+          </td>
+        </tr>`).join('');
+      document.getElementById('results').innerHTML = `
+        <table>
+          <thead><tr><th>ok</th><th>test</th><th>latencia</th><th>detalle</th></tr></thead>
+          <tbody>${rows || '<tr><td colspan="4">Sin tests</td></tr>'}</tbody>
+        </table>
+        <pre>${JSON.stringify({verdict: rep.verdict, summary: rep.summary, instrucciones: rep.instrucciones}, null, 2)}</pre>`;
+    }
+    document.getElementById('btnRun').onclick = async () => {
+      document.getElementById('status').textContent = 'Corriendo suite…';
+      const rep = await fetch('/api/ops/ztemp-contract/run', { method: 'POST' }).then(r => r.json());
+      renderReport(rep);
+      document.getElementById('reportIn').value = JSON.stringify(rep, null, 2);
+    };
+    document.getElementById('btnDl').onclick = () => {
+      if (!lastReport) return;
+      const blob = new Blob([JSON.stringify(lastReport, null, 2)], { type: 'application/json' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = `ztemp_9051_report_${Date.now()}.json`;
+      a.click();
+      URL.revokeObjectURL(a.href);
+    };
+    document.getElementById('fileIn').onchange = async (e) => {
+      const f = e.target.files?.[0];
+      if (!f) return;
+      document.getElementById('reportIn').value = await f.text();
+    };
+    document.getElementById('btnEval').onclick = async () => {
+      let payload;
+      try { payload = JSON.parse(document.getElementById('reportIn').value); }
+      catch (err) {
+        document.getElementById('evalOut').innerHTML = `<span class="bad">JSON inválido: ${err.message}</span>`;
+        return;
+      }
+      const ev = await fetch('/api/ops/ztemp-contract/evaluate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      }).then(r => r.json());
+      document.getElementById('evalOut').innerHTML =
+        `${badge(ev.verdict)} ${ev.reason || ''}<pre>${JSON.stringify(ev, null, 2)}</pre>`;
+    };
+    loadSpec();
+  </script>
+</body>
+</html>

@@ -105,12 +105,14 @@ async def procesar_termo(
 
 
 @router.get("/ultimo_estado_dispositivos/", response_description="Resumen y último estado por dispositivo para tabla.")
-async def ultimo_estado_dispositivos_ok():
+async def ultimo_estado_dispositivos_ok(
+    view: str = Query("full", pattern="^(compact|full)$", description="full = ultimo_dato completo (igual detalle); compact = payload corto"),
+):
     """
     Resumen: total, online/wait/offline (GMT-5), en_defrost, power_on/power_off.
     Por dispositivo: campos elementales, power_state (on/off), en_rango (±5 vs set_point), en_defrost.
     """
-    data = await ultimo_estado_dispositivos_termoking()
+    data = await ultimo_estado_dispositivos_termoking(view=view)
     return ResponseModel(data, "Último estado por dispositivo recuperado correctamente.") 
 
 

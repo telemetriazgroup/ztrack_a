@@ -595,6 +595,7 @@ async def Procesar_Trama(limite: int = 500) :
             conforme_collection = collection(bd_gene(conforme))
 
             coincidencia_dato = await proceso_collection.find_one({"imei":notificacion['imei'] ,"estado":1},{"_id":0})
+            ultimo_validado = None
             #se entinede que no hay datos buscamos todo
             #print("jejeje")
             #print(coincidencia_dato)
@@ -703,10 +704,13 @@ async def Procesar_Trama(limite: int = 500) :
 
                     
                     ok_conforme = await conforme_collection.insert_one(validado_json)
+                    ultimo_validado = validado_json
 
                     #actualizar a cada proceso a estado 2
                     estado_dos = await base_collection.update_one({"fecha":notificacion_proceso['fecha']},{"$set":{"estado":2}})
                 ok_proceso = await proceso_collection.update_one({"imei":notificacion['imei']},{"$set":{"hasta":fecha_ok}})
+                if ultimo_validado is not None:
+                    await _upsert_fleet_latest_tunel(notificacion['imei'], ultimo_validado)
             else :
 
                 fecha_ok =None
@@ -719,6 +723,7 @@ async def Procesar_Trama(limite: int = 500) :
                     notificacion_procesos.append(notificacion_proceso)
                     _tramas_procesadas += 1
                     validado_json = proceso_general_termo_king(notificacion_proceso)
+                    ultimo_validado = validado_json
 
                     if(notificacion_proceso['i'] =="860389053949943" or notificacion_proceso['i'] =="868428044554560") :
                         print("procesando cerro prieto XD")
@@ -782,6 +787,8 @@ async def Procesar_Trama(limite: int = 500) :
                 #procesar y actualizar proceso 
                 proceso_json = {"imei":notificacion['imei'],"estado":1,"fecha_inicio":datetime.now(),"hasta":fecha_ok}
                 ok_proceso = await proceso_collection.insert_one(proceso_json)
+                if ultimo_validado is not None:
+                    await _upsert_fleet_latest_tunel(notificacion['imei'], ultimo_validado)
         secuencia_notificacions.append(notificacion_procesos)
     res = {
         "status": "ok",
@@ -1737,12 +1744,52 @@ def _calcular_estado_conexion(fecha_ultima: Optional[datetime]) -> str:
         return "wait"
     return "offline"
 
+COLECCION_FLEET_LATEST_TUNEL = "fleet_latest_tunel"
+
 _CAMPOS_ULTIMO_ESTADO = [
-    "temp_supply_1", "return_air", "evaporation_coil", "condensation_coil", "compress_coil_1",
-    "co2_reading", "o2_reading", "cargo_1_temp", "cargo_2_temp", "cargo_3_temp", "cargo_4_temp",
-    "power_kwh", "numero_alarma", "sp_ethyleno", "set_point_o2", "set_point_co2","fecha",
-    "power_state", "capacity_load", "telemetria_id", "created_at", "longitud", "latitud", "set_point","alarma_01","alarma_02","alarma_03","alarma_04"
+    "temp_supply_1", "temp_supply_2", "return_air", "evaporation_coil", "condensation_coil",
+    "compress_coil_1", "ambient_air", "relative_humidity", "co2_reading", "o2_reading",
+    "cargo_1_temp", "cargo_2_temp", "cargo_3_temp", "cargo_4_temp",
+    "line_voltage", "line_frequency", "battery_voltage", "power_kwh",
+    "consumption_ph_1", "consumption_ph_2", "consumption_ph_3",
+    "numero_alarma", "alarm_present", "sp_ethyleno", "ethylene", "set_point_o2", "set_point_co2",
+    "power_state", "capacity_load", "humidity_control", "humidity_set_point",
+    "fresh_air_ex_mode", "fresh_air_ex_rate", "condenser_speed",
+    "telemetria_id", "created_at", "fecha", "longitud", "latitud", "set_point",
+    "alarma_01", "alarma_02", "alarma_03", "alarma_04",
 ]
+
+CAMPOS_DETALLE_ESPERADOS = [
+    "temp_supply_1", "temp_supply_2", "return_air", "evaporation_coil", "condensation_coil",
+    "compress_coil_1", "ambient_air", "relative_humidity", "co2_reading", "o2_reading",
+    "cargo_1_temp", "cargo_2_temp", "cargo_3_temp", "cargo_4_temp",
+    "line_voltage", "line_frequency", "battery_voltage", "power_kwh",
+    "consumption_ph_1", "consumption_ph_2", "consumption_ph_3",
+    "numero_alarma", "alarm_present", "sp_ethyleno", "ethylene", "set_point_o2", "set_point_co2",
+    "power_state", "capacity_load", "humidity_control", "humidity_set_point",
+    "fresh_air_ex_mode", "fresh_air_ex_rate", "condenser_speed",
+    "telemetria_id", "created_at", "fecha", "longitud", "latitud", "set_point",
+    "alarma_01", "alarma_02", "alarma_03", "alarma_04",
+]
+
+
+def _snapshot_tiene_campos_completos(doc: Optional[Dict[str, Any]]) -> bool:
+    if not isinstance(doc, dict) or not doc:
+        return False
+    keys = set(doc.keys())
+    rich = {
+        "ambient_air", "relative_humidity", "battery_voltage", "line_voltage",
+        "line_frequency", "humidity_control", "consumption_ph_1", "ethylene",
+    }
+    return len(keys) >= 30 or len(keys & rich) >= 4
+
+def _serializar_documento_oficial(doc: Dict[str, Any]) -> Dict[str, Any]:
+    out: Dict[str, Any] = {}
+    for k, v in doc.items():
+        if isinstance(v, datetime):
+            v = v.isoformat()
+        out[k] = v
+    return out
 
 def _calcular_en_defrost(set_point: Any, temp_supply_1: Any, return_air: Any, evaporation_coil: Any) -> bool:
     """True si en_defrost."""
@@ -1764,8 +1811,11 @@ def _calcular_en_rango(val: Any, set_point_val: Any, margen: float = 5.0) -> boo
     except (ValueError, TypeError):
         return False
 
-def _filtrar_campos_elementales(doc: Dict[str, Any]) -> Dict[str, Any]:
+def _filtrar_campos_elementales(doc: Dict[str, Any], *, full: bool = False) -> Dict[str, Any]:
     """Deja solo los campos elementales; fechas a ISO string."""
+    if full:
+        return _serializar_documento_oficial(doc)
+
     out = {}
     for k in _CAMPOS_ULTIMO_ESTADO:
         v = doc.get(k)
@@ -1780,78 +1830,153 @@ def _ahora_gmt5() -> datetime:
 
 
 
-#va para tunel 
-async def ultimo_estado_dispositivos_termoking() -> Dict[str, Any]:
-    """
-    Último estado de cada dispositivo según TK_PROCESO_MES_AÑO e IMEI_OFICIAL_AÑO.
-    Incluye resumen por estado (online/wait/offline), campos elementales, power_state on/off
-    y en_rango (return_air ±5 respecto a set_point). Pensado para mostrar en tabla.
-    """
 
-    data_proceso_actual = collection(bd_gene_tunel("proceso"))
-    dispositivos: List[Dict[str, Any]] = []
+def _armar_item_dispositivo_lista(imei: str, ultimo: Optional[dict], *, full: bool = True) -> Dict[str, Any]:
+    fecha_ultima: Optional[datetime] = None
+    if ultimo:
+        fecha_ultima = ultimo.get("fecha") or ultimo.get("created_at")
+        if isinstance(fecha_ultima, str):
+            try:
+                fecha_ultima = datetime.fromisoformat(fecha_ultima.replace("Z", "+00:00")).replace(tzinfo=None)
+            except ValueError:
+                fecha_ultima = None
+    fecha_gmt5 = _fecha_ultima_como_gmt5(fecha_ultima)
+    estado_conexion = _calcular_estado_conexion(fecha_ultima)
     ahora_gmt5 = _ahora_gmt5()
+    if fecha_gmt5 is not None:
+        minutos_desde = round((ahora_gmt5 - fecha_gmt5).total_seconds() / 60, 1)
+        ultima_actualizacion = fecha_ultima.isoformat() if fecha_ultima else None
+    else:
+        minutos_desde = None
+        ultima_actualizacion = None
 
-    async for notificacion in data_proceso_actual.find({"estado": 1}, {"_id": 0, "imei": 1,"hasta":1}):
-        print("notificacion")
-        print(notificacion)
-
-        
-        imei = notificacion.get("imei")
-        if not imei:
-            continue
-        coll_oficial = collection(bd_oficial(imei))
-
-        ultimo = await coll_oficial.find_one(
-            {},
-            {"_id": 0},
-            sort=[("_id", -1)]   # O(1) con el índice _id que ya existe por defecto
+    if ultimo:
+        dato = _filtrar_campos_elementales(ultimo, full=full)
+        if dato.get("created_at") is None and fecha_ultima:
+            dato["created_at"] = fecha_ultima.isoformat()
+        elif isinstance(dato.get("created_at"), datetime):
+            dato["created_at"] = dato["created_at"].isoformat()
+        power_state = ultimo.get("power_state")
+        power_state_texto = "on" if power_state == 1 else "off"
+        en_rango = _calcular_en_rango(ultimo.get("set_point"), ultimo.get("return_air"))
+        en_defrost = _calcular_en_defrost(
+            ultimo.get("set_point"),
+            ultimo.get("temp_supply_1"),
+            ultimo.get("return_air"),
+            ultimo.get("evaporation_coil"),
         )
-        fecha_ultima: Optional[datetime] = ultimo.get("fecha") if ultimo else None
-        fecha_gmt5 = _fecha_ultima_como_gmt5(fecha_ultima)
-        estado_conexion = _calcular_estado_conexion(fecha_ultima)
+    else:
+        dato = {} if full else {k: None for k in _CAMPOS_ULTIMO_ESTADO}
+        power_state_texto = None
+        en_rango = None
+        en_defrost = None
 
-        if fecha_gmt5 is not None:
-            minutos_desde = (ahora_gmt5 - fecha_gmt5).total_seconds() / 60
-            ultima_actualizacion = fecha_ultima.isoformat() if fecha_ultima else None
-        else:
-            minutos_desde = None
-            ultima_actualizacion = None
+    return {
+        "imei": imei,
+        "estado_conexion": estado_conexion,
+        "ultima_actualizacion": ultima_actualizacion,
+        "minutos_desde_ultimo_dato": minutos_desde,
+        "power_state_texto": power_state_texto,
+        "en_rango": en_rango,
+        "en_defrost": en_defrost,
+        "ultimo_dato": dato,
+    }
 
-        if ultimo:
-            dato = _filtrar_campos_elementales(ultimo)
-            # created_at puede venir como fecha; normalizar a ISO
-            if dato.get("created_at") is None and fecha_ultima:
-                dato["created_at"] = fecha_ultima.isoformat()
-            elif isinstance(dato.get("created_at"), datetime):
-                dato["created_at"] = dato["created_at"].isoformat()
-            power_state = ultimo.get("power_state")
-            dato["power_state_texto"] = "on" if power_state == 1 else "off"
-            dato["en_rango"] = _calcular_en_rango(ultimo.get("set_point"), ultimo.get("return_air"))
-            en_defrost = _calcular_en_defrost(
-                ultimo.get("set_point"),
-                ultimo.get("temp_supply_1"),
-                ultimo.get("return_air"),
-                ultimo.get("evaporation_coil"),
+
+def _construir_doc_fleet_latest(imei: str, ultimo: Optional[dict]) -> dict:
+    item = _armar_item_dispositivo_lista(imei, ultimo, full=True)
+    item["estado"] = 1
+    item["actualizado"] = _ahora_gmt5().replace(tzinfo=None).isoformat()
+    return item
+
+
+async def _upsert_fleet_latest_tunel(imei: str, ultimo: Optional[dict]) -> None:
+    if not imei or not ultimo:
+        return
+    col_latest = collection(COLECCION_FLEET_LATEST_TUNEL)
+    await col_latest.update_one(
+        {"imei": imei},
+        {"$set": _construir_doc_fleet_latest(imei, ultimo)},
+        upsert=True,
+    )
+
+
+def _adaptar_doc_fleet_latest_a_respuesta(doc: Dict[str, Any], *, full: bool) -> Dict[str, Any]:
+    ultimo = doc.get("ultimo_dato") or {}
+    if isinstance(ultimo, dict):
+        ultimo = _filtrar_campos_elementales(ultimo, full=full)
+    return {
+        "imei": doc.get("imei"),
+        "estado_conexion": doc.get("estado_conexion"),
+        "ultima_actualizacion": doc.get("ultima_actualizacion"),
+        "minutos_desde_ultimo_dato": doc.get("minutos_desde_ultimo_dato"),
+        "power_state_texto": doc.get("power_state_texto"),
+        "en_rango": doc.get("en_rango"),
+        "en_defrost": doc.get("en_defrost"),
+        "ultimo_dato": ultimo if isinstance(ultimo, dict) else {},
+    }
+
+
+#va para tunel 
+async def ultimo_estado_dispositivos_termoking(view: str = "compact") -> Dict[str, Any]:
+    """
+    Último estado de cada dispositivo Túnel.
+    Prioriza snapshot dedicado fleet_latest_tunel; fallback a proceso+oficial.
+    """
+    full = str(view).lower() == "full"
+    dispositivos: List[Dict[str, Any]] = []
+    col_latest = collection(COLECCION_FLEET_LATEST_TUNEL)
+
+    latest_rows: List[dict] = []
+    async for row in col_latest.find({"estado": 1}, {"_id": 0}).sort("imei", 1):
+        latest_rows.append(row)
+
+    usable = [
+        r for r in latest_rows
+        if _snapshot_tiene_campos_completos(r.get("ultimo_dato") or {})
+    ]
+    if usable and (not full or len(usable) >= max(1, int(len(latest_rows) * 0.5))):
+        for row in latest_rows:
+            ud = row.get("ultimo_dato") or {}
+            if full and not _snapshot_tiene_campos_completos(ud):
+                imei = row.get("imei")
+                if not imei:
+                    continue
+                coll_oficial = collection(bd_oficial(imei))
+                ultimo = await coll_oficial.find_one({}, {"_id": 0}, sort=[("_id", -1)])
+                item = _armar_item_dispositivo_lista(imei, ultimo, full=full)
+                if _snapshot_tiene_campos_completos(item.get("ultimo_dato") or {}):
+                    await collection(COLECCION_FLEET_LATEST_TUNEL).update_one(
+                        {"imei": imei},
+                        {
+                            "$set": {
+                                **item,
+                                "estado": 1,
+                                "actualizado": _ahora_gmt5().replace(tzinfo=None).isoformat(),
+                            }
+                        },
+                        upsert=True,
+                    )
+                dispositivos.append(item)
+            else:
+                dispositivos.append(_adaptar_doc_fleet_latest_a_respuesta(row, full=full))
+    else:
+        data_proceso_actual = collection(bd_gene_tunel("proceso"))
+        async for notificacion in data_proceso_actual.find({"estado": 1}, {"_id": 0, "imei": 1, "hasta": 1}):
+            imei = notificacion.get("imei")
+            if not imei:
+                continue
+            coll_oficial = collection(bd_oficial(imei))
+            ultimo = await coll_oficial.find_one({}, {"_id": 0}, sort=[("_id", -1)])
+            item = _armar_item_dispositivo_lista(imei, ultimo, full=full)
+            # Materializa snapshot aunque el oficial aún esté vacío (equipo offline / sin decode).
+            await collection(COLECCION_FLEET_LATEST_TUNEL).update_one(
+                {"imei": imei},
+                {"$set": {**item, "estado": 1, "actualizado": _ahora_gmt5().replace(tzinfo=None).isoformat()}},
+                upsert=True,
             )
-        else:
-            dato = {k: None for k in _CAMPOS_ULTIMO_ESTADO}
-            dato["power_state_texto"] = None
-            dato["en_rango"] = None
-            en_defrost = None
+            dispositivos.append(item)
 
-        dispositivos.append({
-            "imei": imei,
-            "estado_conexion": estado_conexion,
-            "ultima_actualizacion": ultima_actualizacion,
-            "minutos_desde_ultimo_dato": round(minutos_desde, 1) if minutos_desde is not None else None,
-            "power_state_texto": dato.pop("power_state_texto"),
-            "en_rango": dato.pop("en_rango"),
-            "en_defrost": en_defrost,
-            "ultimo_dato": dato,
-        })
-
-    # Resumen para tabla (todas las fechas/horas consideradas en GMT-5)
     online = sum(1 for d in dispositivos if d["estado_conexion"] == "online")
     wait = sum(1 for d in dispositivos if d["estado_conexion"] == "wait")
     offline = sum(1 for d in dispositivos if d["estado_conexion"] == "offline")

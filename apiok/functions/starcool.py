@@ -4,6 +4,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from apiok.database import collection
 
 COLECCION_CONTROL_OK = "dispositivos_STARCOOL_OFICIAL_OK"
+COLECCION_FLEET_LATEST_STARCOOL = "fleet_latest_starcool"
 ID_INICIAL_STARCOOL = 250000
 GMT5 = timezone(timedelta(hours=-5))
 
@@ -426,16 +427,42 @@ _CAMPOS_ULTIMO_ESTADO = [
 ]
 
 
-def _filtrar_campos_elementales(doc: Dict[str, Any]) -> Dict[str, Any]:
+def _normalizar_ultimo_dato_snapshot(doc: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    if not isinstance(doc, dict):
+        return None
+    out = _serializar_documento_oficial(doc)
+    if "numero_alarma" not in out and "alarm_present" in out:
+        out["numero_alarma"] = out.get("alarm_present")
+    if "created_at" not in out and out.get("fecha"):
+        out["created_at"] = out.get("fecha")
+    return out
+
+
+def _snapshot_tiene_campos_completos(doc: Optional[Dict[str, Any]]) -> bool:
+    if not isinstance(doc, dict):
+        return False
+    # Los snapshots viejos guardaban solo un resumen corto; los nuevos deben
+    # traer un payload rico para que z_temp no tenga que consultar detalle.
+    claves = set(doc.keys())
+    requeridos = {
+        "ambient_air",
+        "relative_humidity",
+        "battery_voltage",
+        "line_voltage",
+        "line_frequency",
+        "humidity_control",
+    }
+    return len(claves) >= 30 or len(claves & requeridos) >= 3
+
+
+def _filtrar_campos_elementales(doc: Dict[str, Any], *, full: bool = True) -> Dict[str, Any]:
+    serializado = _normalizar_ultimo_dato_snapshot(doc) or {}
+    if full:
+        return serializado
+
     out: Dict[str, Any] = {}
     for k in _CAMPOS_ULTIMO_ESTADO:
-        if k == "numero_alarma":
-            v = doc.get("numero_alarma", doc.get("alarm_present"))
-        else:
-            v = doc.get(k)
-        if isinstance(v, datetime):
-            v = v.isoformat()
-        out[k] = v
+        out[k] = serializado.get(k)
     return out
 
 
@@ -503,7 +530,7 @@ async def _ultimo_documento_oficial(imei: str) -> Optional[dict]:
     return await coll.find_one({}, {"_id": 0}, sort=[("created_at", -1)])
 
 
-def _armar_item_dispositivo_lista(imei: str, ultimo: Optional[dict]) -> dict:
+def _armar_item_dispositivo_lista(imei: str, ultimo: Optional[dict], *, full: bool = True) -> dict:
     fecha_ultima = _normalizar_fecha(ultimo.get("created_at")) if ultimo else None
     fecha_gmt5 = _fecha_como_gmt5(fecha_ultima)
     minutos_desde = None
@@ -511,7 +538,7 @@ def _armar_item_dispositivo_lista(imei: str, ultimo: Optional[dict]) -> dict:
         minutos_desde = round((_ahora_gmt5() - fecha_gmt5).total_seconds() / 60, 1)
 
     if ultimo:
-        dato = _filtrar_campos_elementales(ultimo)
+        dato = _filtrar_campos_elementales(ultimo, full=full)
         power_state = ultimo.get("power_state")
         power_state_texto = "on" if power_state == 1 else "off"
         en_rango = _calcular_en_rango(ultimo.get("set_point"), ultimo.get("return_air"))
@@ -522,7 +549,10 @@ def _armar_item_dispositivo_lista(imei: str, ultimo: Optional[dict]) -> dict:
             ultimo.get("evaporation_coil"),
         )
     else:
-        dato = {k: None for k in _CAMPOS_ULTIMO_ESTADO}
+        if full:
+            dato = {}
+        else:
+            dato = {k: None for k in _CAMPOS_ULTIMO_ESTADO}
         power_state_texto = None
         en_rango = None
         en_defrost = None
@@ -539,24 +569,98 @@ def _armar_item_dispositivo_lista(imei: str, ultimo: Optional[dict]) -> dict:
     }
 
 
-async def listar_dispositivos_starcool_oficial() -> Dict[str, Any]:
+def _construir_doc_fleet_latest(imei: str, ultimo: Optional[dict]) -> dict:
+    item = _armar_item_dispositivo_lista(imei, ultimo, full=True)
+    item["estado"] = 1
+    item["actualizado"] = _iso_gmt5(_ahora_naive_gmt5())
+    return item
+
+
+async def _upsert_fleet_latest_starcool(imei: str, ultimo: Optional[dict]) -> None:
+    if not imei or not ultimo:
+        return
+    col_latest = collection(COLECCION_FLEET_LATEST_STARCOOL)
+    await col_latest.update_one(
+        {"imei": imei},
+        {"$set": _construir_doc_fleet_latest(imei, ultimo)},
+        upsert=True,
+    )
+
+
+def _adaptar_doc_fleet_latest_a_respuesta(doc: Dict[str, Any], *, full: bool) -> Dict[str, Any]:
+    ultimo = _normalizar_ultimo_dato_snapshot(doc.get("ultimo_dato")) or {}
+    return {
+        "imei": doc.get("imei"),
+        "estado_conexion": doc.get("estado_conexion"),
+        "ultima_actualizacion": doc.get("ultima_actualizacion"),
+        "minutos_desde_ultimo_dato": doc.get("minutos_desde_ultimo_dato"),
+        "power_state_texto": doc.get("power_state_texto"),
+        "en_rango": doc.get("en_rango"),
+        "en_defrost": doc.get("en_defrost"),
+        "ultimo_dato": _filtrar_campos_elementales(ultimo, full=full) if ultimo else {},
+    }
+
+
+async def listar_dispositivos_starcool_oficial(view: str = "full") -> Dict[str, Any]:
     _, _, periodo = _periodo_actual()
     col_ok = collection(COLECCION_CONTROL_OK)
+    col_latest = collection(COLECCION_FLEET_LATEST_STARCOOL)
     dispositivos_out: List[dict] = []
-    vistos = set()
+    full = str(view).lower() != "compact"
 
-    async for estado in col_ok.find({"estado": 1, "periodo": periodo}, {"_id": 0}).sort("imei", 1):
-        imei = str(estado.get("imei") or "").strip()
-        if not imei or imei in vistos:
-            continue
-        vistos.add(imei)
+    latest_rows: List[dict] = []
+    async for row in col_latest.find({"estado": 1}, {"_id": 0}).sort("imei", 1):
+        latest_rows.append(row)
 
-        ultimo = await _ultimo_documento_oficial(imei)
-        if ultimo is None and estado.get("hasta"):
-            coll = collection(bd_oficial_starcool(imei))
-            ultimo = await coll.find_one({"created_at": estado["hasta"]}, {"_id": 0})
+    usable = [
+        r for r in latest_rows
+        if _snapshot_tiene_campos_completos(r.get("ultimo_dato") or {})
+    ]
+    if usable and (not full or len(usable) >= max(1, int(len(latest_rows) * 0.5))):
+        for row in latest_rows:
+            ud = _normalizar_ultimo_dato_snapshot(row.get("ultimo_dato")) or {}
+            if full and not _snapshot_tiene_campos_completos(ud):
+                imei = str(row.get("imei") or "").strip()
+                if not imei:
+                    continue
+                ultimo = await _ultimo_documento_oficial(imei)
+                item = _armar_item_dispositivo_lista(imei, ultimo, full=full)
+                if _snapshot_tiene_campos_completos(item.get("ultimo_dato") or {}):
+                    await collection(COLECCION_FLEET_LATEST_STARCOOL).update_one(
+                        {"imei": imei},
+                        {"$set": {**item, "estado": 1, "actualizado": _iso_gmt5(_ahora_naive_gmt5())}},
+                        upsert=True,
+                    )
+                dispositivos_out.append(item)
+            else:
+                dispositivos_out.append(_adaptar_doc_fleet_latest_a_respuesta(row, full=full))
+    else:
+        vistos = set()
+        async for estado in col_ok.find({"estado": 1, "periodo": periodo}, {"_id": 0}).sort("imei", 1):
+            imei = str(estado.get("imei") or "").strip()
+            if not imei or imei in vistos:
+                continue
+            vistos.add(imei)
 
-        dispositivos_out.append(_armar_item_dispositivo_lista(imei, ultimo))
+            ultimo = _normalizar_ultimo_dato_snapshot(estado.get("ultimo_dato"))
+            if ultimo and estado.get("hasta") and not ultimo.get("created_at"):
+                ultimo["created_at"] = _iso_gmt5(_normalizar_fecha(estado["hasta"]))
+
+            # Para snapshots antiguos, solo ir a la colección oficial si realmente
+            # hace falta completar campos o no existe snapshot persistido.
+            if ultimo is None or (full and not _snapshot_tiene_campos_completos(ultimo)):
+                ultimo = await _ultimo_documento_oficial(imei)
+                if ultimo is None and estado.get("hasta"):
+                    coll = collection(bd_oficial_starcool(imei))
+                    ultimo = await coll.find_one({"created_at": estado["hasta"]}, {"_id": 0})
+
+            item = _armar_item_dispositivo_lista(imei, ultimo, full=full)
+            await collection(COLECCION_FLEET_LATEST_STARCOOL).update_one(
+                {"imei": imei},
+                {"$set": {**item, "estado": 1, "actualizado": _iso_gmt5(_ahora_naive_gmt5())}},
+                upsert=True,
+            )
+            dispositivos_out.append(item)
 
     online = sum(1 for d in dispositivos_out if d["estado_conexion"] == "online")
     wait = sum(1 for d in dispositivos_out if d["estado_conexion"] == "wait")
@@ -786,7 +890,7 @@ async def _procesar_un_imei(
             await collection_destino.insert_one(objeto)
             await _marcar_trama_cruda(collection_origen, notificacion, ESTADO_TRAMA_PROCESADA)
             ultima_fecha = fecha
-            ultimo_objeto = _resumen_ultimo_dato(objeto)
+            ultimo_objeto = _serializar_documento_oficial(objeto)
             procesados.append({"id": registro_id, "fecha": fecha})
             metricas_debug["procesado_ok"] += 1
             if debug:
@@ -834,6 +938,7 @@ async def _procesar_un_imei(
             {"$set": doc_ok},
             upsert=True,
         )
+        await _upsert_fleet_latest_starcool(imei, ultimo_objeto)
     elif not estado_ok:
         await col_ok.update_one(
             {"imei": imei, "periodo": periodo},
@@ -925,6 +1030,7 @@ async def Procesar_Trama_Starcool(ztrack_data: dict) -> dict:
         "anio": anio,
         "coleccion_dispositivos": coleccion_dispositivos,
         "coleccion_control": COLECCION_CONTROL_OK,
+        "coleccion_fleet_latest": COLECCION_FLEET_LATEST_STARCOOL,
         "dispositivos_encontrados": len(dispositivos),
         "dispositivos_atendidos": len(detalle),
         "limit_por_dispositivo": limit,

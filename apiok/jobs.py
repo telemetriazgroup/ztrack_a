@@ -241,21 +241,53 @@ async def spawn_job(
     }
 
 
-async def claim_next_job() -> Optional[dict]:
-    """Reclama atómicamente el pending más antiguo (worker)."""
+def _parse_domain_list(raw: Optional[str]) -> list[str]:
+    if not raw:
+        return []
+    return [p.strip() for p in str(raw).split(",") if p.strip()]
+
+
+async def claim_next_job(
+    domains: Optional[list[str]] = None,
+    *,
+    worker_name: Optional[str] = None,
+) -> Optional[dict]:
+    """Reclama atómicamente el pending más antiguo.
+
+    - Respeta dominios pausados (`ops_domain_control`).
+    - Si `domains` no es vacío, solo reclama esos dominios (workers especializados).
+    """
     from pymongo import ReturnDocument
 
     now = _utcnow()
+    query: dict[str, Any] = {"status": "pending"}
+    allow = [d for d in (domains or []) if d]
+    paused: list[str] = []
+    try:
+        from apiok.ops import list_paused_domains
+
+        paused = await list_paused_domains()
+    except Exception:
+        pass
+    if allow and paused:
+        query["domain"] = {"$in": allow, "$nin": paused}
+    elif allow:
+        query["domain"] = {"$in": allow}
+    elif paused:
+        query["domain"] = {"$nin": paused}
+
+    set_fields: dict[str, Any] = {
+        "status": "claimed",
+        "updated_at": now,
+        "heartbeat_at": now,
+        "claimed_at": now,
+    }
+    if worker_name:
+        set_fields["claimed_by"] = worker_name
+
     doc = await collection(JOBS).find_one_and_update(
-        {"status": "pending"},
-        {
-            "$set": {
-                "status": "claimed",
-                "updated_at": now,
-                "heartbeat_at": now,
-                "claimed_at": now,
-            }
-        },
+        query,
+        {"$set": set_fields},
         sort=[("created_at", 1)],
         return_document=ReturnDocument.AFTER,
     )
@@ -324,3 +356,57 @@ async def mark_stale_jobs(max_age_seconds: Optional[int] = None) -> int:
         {"$set": {"status": "stalled", "updated_at": _utcnow(), "error": "stale heartbeat"}},
     )
     return getattr(res, "modified_count", 0) or 0
+
+
+async def cancel_job(job_id: str) -> Optional[dict]:
+    """Solicita cancelación / marca cancelled si aún no terminó."""
+    doc = await get_job(job_id)
+    if not doc:
+        return None
+    status = doc.get("status")
+    if status in ("done", "failed", "cancelled", "timeout"):
+        return doc
+    now = _utcnow()
+    fields = {
+        "cancel_requested": True,
+        "updated_at": now,
+    }
+    if status in ("pending", "claimed", "stalled", "accepted"):
+        fields["status"] = "cancelled"
+        fields["finished_at"] = now
+        fields["error"] = "cancelled by ops"
+    await update_job(job_id, **fields)
+    await append_event(job_id, "warn", "Cancelación solicitada desde /ops")
+    return await get_job(job_id)
+
+
+async def requeue_job(job_id: str) -> Optional[dict]:
+    """Reencola un job stalled/failed/cancelled/timeout como pending."""
+    doc = await get_job(job_id)
+    if not doc:
+        return None
+    if doc.get("status") in ("running", "claimed", "pending"):
+        return doc
+    now = _utcnow()
+    await update_job(
+        job_id,
+        status="pending",
+        cancel_requested=False,
+        error=None,
+        started_at=None,
+        finished_at=None,
+        claimed_at=None,
+        progress=0,
+        updated_at=now,
+        heartbeat_at=now,
+    )
+    await append_event(job_id, "info", "Reencolado desde /ops")
+    return await get_job(job_id)
+
+
+async def jobs_status_counts() -> dict[str, int]:
+    pipeline = [{"$group": {"_id": "$status", "n": {"$sum": 1}}}]
+    out: dict[str, int] = {}
+    async for row in collection(JOBS).aggregate(pipeline):
+        out[str(row.get("_id") or "unknown")] = int(row.get("n") or 0)
+    return out

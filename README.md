@@ -1,6 +1,8 @@
-# ZTRACK API v2.0
+# ZTRACK_A (API v2.0) — puerto **9050**
 
 Sistema de telemetría IoT para dispositivos **TermoKing** y **Túnel**.  
+Proyecto **independiente** de `ztrack_api` (`:9112`). Contenedores nombrados `ztrack_a_*` para poder convivir en el mismo Docker host.
+
 Adaptación del proyecto original con arquitectura de alta disponibilidad.
 
 ---

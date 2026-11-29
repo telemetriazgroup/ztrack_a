@@ -1,6 +1,7 @@
 # ==============================================================================
-# ZTRACK API - Docker Compose
-# MongoDB: URL externa (.env) | Redis: interno en puerto 6380 (evita conflicto)
+# ZTRACK_A (independiente de ztrack_api :9112)
+# Puerto API: 9050 | Redis host: 6380
+# Nombres de contenedor: ztrack_a_*  (evita choque con ztrack_api del stack unificado)
 # ==============================================================================
 # Requisito: crear .env con MONGO_DETAILS_OK y BD_DETAILS_OK
 #   cp .env.example .env && nano .env
@@ -11,11 +12,11 @@
 
 services:
   # ----------------------------------------------------------------------------
-  # API FastAPI + Gunicorn
+  # API FastAPI + Gunicorn  (:9050)
   # ----------------------------------------------------------------------------
   api:
     build: .
-    container_name: ztrack_api
+    container_name: ztrack_a_api
     env_file: .env
     volumes:
       # Montar código para que --reload detecte cambios
@@ -48,7 +49,7 @@ services:
   # ----------------------------------------------------------------------------
   batch:
     build: .
-    container_name: ztrack_batch
+    container_name: ztrack_a_batch
     env_file: .env
     command: ["python", "-m", "app.workers.batch_writer"]
     environment:
@@ -67,7 +68,7 @@ services:
   # ----------------------------------------------------------------------------
   redis:
     image: redis:7-alpine
-    container_name: ztrack_redis
+    container_name: ztrack_a_redis
     ports:
       - "6380:6379"   # host:container — 6380 evita conflicto con redis en 6379
     volumes:
@@ -85,7 +86,7 @@ services:
   # ----------------------------------------------------------------------------
   prometheus:
     image: prom/prometheus:v2.52.0
-    container_name: ztrack_prometheus
+    container_name: ztrack_a_prometheus
     ports:
       - "9090:9090"
     volumes:
@@ -100,7 +101,7 @@ services:
   # ----------------------------------------------------------------------------
   grafana:
     image: grafana/grafana:10.4.2
-    container_name: ztrack_grafana
+    container_name: ztrack_a_grafana
     ports:
       - "9200:3000"
     environment:

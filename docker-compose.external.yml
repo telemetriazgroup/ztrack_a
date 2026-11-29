@@ -20,7 +20,7 @@
 services:
   api:
     build: .
-    container_name: ztrack_api
+    container_name: ztrack_a_api
     env_file: .env
     ports:
       - "9050:9050"
@@ -45,7 +45,7 @@ services:
 
   batch:
     build: .
-    container_name: ztrack_batch
+    container_name: ztrack_a_batch
     env_file: .env
     command: ["python", "-m", "app.workers.batch_writer"]
     environment:

@@ -34,8 +34,13 @@ ENV PATH=/home/ztrack/.local/bin:$PATH
 COPY --chown=ztrack:ztrack app/ ./app/
 # Incluye app/static/dashboard (panel web)
 COPY --chown=ztrack:ztrack main.py gunicorn.conf.py ./
+COPY docker-entrypoint.sh /docker-entrypoint.sh
+RUN chmod +x /docker-entrypoint.sh \
+    && mkdir -p /data \
+    && chown ztrack:ztrack /data
 
-USER ztrack
+# Entrypoint corre como root solo para chown /data; luego drop a ztrack
+USER root
 
 EXPOSE 9050
 
@@ -43,5 +48,6 @@ EXPOSE 9050
 HEALTHCHECK --interval=30s --timeout=10s --start-period=15s --retries=3 \
     CMD python -c "import urllib.request; urllib.request.urlopen('http://localhost:9050/health')" || exit 1
 
+ENTRYPOINT ["/docker-entrypoint.sh"]
 # Gunicorn como proceso principal (--reload para desarrollo)
 CMD ["gunicorn", "-c", "gunicorn.conf.py", "--reload", "app.main:app"]

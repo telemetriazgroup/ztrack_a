@@ -35,6 +35,8 @@ _MODULO_METRIC = {
     "TermoKing": "termoking",
     "Tunel": "tunel",
     "Starcool": "starcool",
+    "Datos": "datos",
+    "Generador": "generador",
 }
 
 # Estados del documento de comando en *_control_MM_YYYY

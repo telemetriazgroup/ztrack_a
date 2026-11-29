@@ -7,7 +7,7 @@ CAMBIOS vs. original:
   1. Se agrega lifespan para gestionar conexiones MongoDB y Redis
      (antes Motor creaba la conexión al importar database.py — frágil)
   2. Se mantienen los mismos routers y prefijos del original:
-       /TermoKing, /Tunel y /Starcool
+       /TermoKing, /Tunel, /Datos, /Starcool, /Generador (/generadores)
   3. Se agrega endpoint /health para monitoreo
   4. Se agrega endpoint /metrics para Prometheus/Grafana
   5. CORS idéntico al original (allow_origins=["*"])
@@ -119,6 +119,9 @@ async def lifespan(app: FastAPI) -> AsyncGenerator:
         except (asyncio.CancelledError, asyncio.TimeoutError):
             pass
 
+    from app.services.generador_forward import close_generador_forward_client
+
+    await close_generador_forward_client()
     await redis_service.disconnect()
     await mongodb.disconnect()
     logger.info("Shutdown completo")
@@ -129,7 +132,7 @@ def create_app() -> FastAPI:
 
     app = FastAPI(
         title="ZTRACK API",
-        summary="Sistema de telemetría IoT bidireccional — TermoKing, Túnel y Starcool",
+        summary="Sistema de telemetría IoT — TermoKing, Túnel, Datos, Starcool y Generador",
         version="2.0.0",
         lifespan=lifespan,
         # Documentación: ENABLE_DOCS=true o APP_ENV != production
@@ -150,7 +153,9 @@ def create_app() -> FastAPI:
     # ── Routers — mismos prefijos y tags del original ────────────────────────
     from app.routes.termoking import router as TermoKingRouter
     from app.routes.tunel import router as TunelRouter
+    from app.routes.datos import router as DatosRouter
     from app.routes.starcool import router as StarcoolRouter
+    from app.routes.generador import router as GeneradorRouter
     from app.routes.dashboard_api import router as DashboardRouter
     from app.routes.cerro_prieto_api import router as CerroPrietoRouter
     from app.routes.serial import router as SerialRouter
@@ -208,7 +213,15 @@ def create_app() -> FastAPI:
 
     app.include_router(TermoKingRouter, tags=["TermoKing"], prefix="/TermoKing")
     app.include_router(TunelRouter, tags=["Tunel"], prefix="/Tunel")
+    app.include_router(DatosRouter, tags=["Datos"], prefix="/Datos")
     app.include_router(StarcoolRouter, tags=["Starcool"], prefix="/Starcool")
+    app.include_router(GeneradorRouter, tags=["Generador"], prefix="/Generador")
+    app.include_router(
+        GeneradorRouter,
+        tags=["Generador"],
+        prefix="/generadores",
+        include_in_schema=False,
+    )
     app.include_router(DashboardRouter)
     app.include_router(CerroPrietoRouter)
     app.include_router(SerialRouter, tags=["serial"])

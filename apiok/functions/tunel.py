@@ -1784,12 +1784,10 @@ def _snapshot_tiene_campos_completos(doc: Optional[Dict[str, Any]]) -> bool:
     return len(keys) >= 30 or len(keys & rich) >= 4
 
 def _serializar_documento_oficial(doc: Dict[str, Any]) -> Dict[str, Any]:
-    out: Dict[str, Any] = {}
-    for k, v in doc.items():
-        if isinstance(v, datetime):
-            v = v.isoformat()
-        out[k] = v
-    return out
+    from apiok.serialize import json_safe
+
+    out = json_safe(doc)
+    return out if isinstance(out, dict) else {}
 
 def _calcular_en_defrost(set_point: Any, temp_supply_1: Any, return_air: Any, evaporation_coil: Any) -> bool:
     """True si en_defrost."""

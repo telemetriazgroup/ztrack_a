@@ -516,10 +516,11 @@ def _calcular_en_rango(set_point_val: Any, return_air_val: Any) -> Optional[bool
 
 
 def _serializar_documento_oficial(doc: dict) -> dict:
-    out = dict(doc)
-    for k, v in out.items():
-        if isinstance(v, datetime):
-            out[k] = v.isoformat()
+    from apiok.serialize import json_safe
+
+    out = json_safe(doc)
+    if not isinstance(out, dict):
+        return {}
     if "numero_alarma" not in out and "alarm_present" in out:
         out["numero_alarma"] = out.get("alarm_present")
     return out

@@ -2858,12 +2858,10 @@ def _snapshot_tiene_campos_completos(doc: Optional[Dict[str, Any]]) -> bool:
 
 
 def _serializar_documento_oficial(doc: Dict[str, Any]) -> Dict[str, Any]:
-    out: Dict[str, Any] = {}
-    for k, v in doc.items():
-        if isinstance(v, datetime):
-            v = v.isoformat()
-        out[k] = v
-    return out
+    from apiok.serialize import json_safe
+
+    out = json_safe(doc)
+    return out if isinstance(out, dict) else {}
 
 
 def _filtrar_campos_elementales(doc: Dict[str, Any], *, full: bool = False) -> Dict[str, Any]:
@@ -3781,17 +3779,10 @@ async def procesar_data_madurador_miami():
 
 def to_jsonable(data):
     """Convierte ObjectId y datetime a tipos JSON-compatibles (recursivamente)."""
-    if isinstance(data, list):
-        return [to_jsonable(item) for item in data]
-    elif isinstance(data, dict):
-        return {k: to_jsonable(v) for k, v in data.items()}
-    elif isinstance(data, ObjectId):
-        return str(data)
-    elif isinstance(data, datetime):
-        return data.isoformat()
-    else:
-        return 
-        
+    from apiok.serialize import json_safe
+
+    return json_safe(data)
+
 
 async def procesos_madurador(ztrack_data: dict) -> dict: 
     #conforme =str(ztrack_data['imei'])

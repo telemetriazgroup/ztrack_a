@@ -164,6 +164,13 @@ async def buscar_por_imei_proceso(imei:str):
         return {"message":"Dispositivo no encontrado en la coleccion de proceso"}
 
 async def Procesar_Madurador_Miami():
+    """
+    PreTermoking (Túnel) — lógica de transformación idéntica a apiztrackok:
+    raw TUNEL_{imei}_{MM_YYYY} → proceso_general_termo_king(d01/d02)
+    → histórico MADURADOR_{imei} con estructura_termoking
+    → proceso TUNEL_proceso_madurador_{MM_YYYY}.ultimo_dato = resultado_json (crudo)
+    Actualización vs original: await en Motor + return resumen para worker.
+    """
     #buscar en coleccion dispositivo a procesar ZGRUMAD00000001
     #CONSULTAR COLECCION DE DISPOSITIVOS APROBADOS PARA MADURADOR
     aprobados_madurador = collection(bd_gene_madurador("aprobados"))
@@ -174,8 +181,8 @@ async def Procesar_Madurador_Miami():
     async for dispositivo in aprobados_madurador.find({"estado":1},{"_id":0}):
         ultimo_dispositivo = dispositivo
         procesados += 1
-        
-        nombre_coleccion_dispositivo =bd_gene("dispositivos")
+
+        nombre_coleccion_dispositivo = bd_gene("dispositivos")
         data_general_collection = collection(nombre_coleccion_dispositivo)
         #buscar si existe el dispositivo en la coleccion de dispositivos
         dispositivo_encontrado = await data_general_collection.find_one({"imei":dispositivo['imei']},{"_id":0})
@@ -191,13 +198,12 @@ async def Procesar_Madurador_Miami():
             print("proceso_encontrado")
             print(proceso_encontrado)
             #procesar todo los datos del dispositivo
-            #buscar todo los datos 
+            #buscar todo los datos
             nombre_coleccion_datos = bd_gene(dispositivo['imei'])
             print("nombre_coleccion_datos")
             print(nombre_coleccion_datos)
             dispositivo_datos = collection(nombre_coleccion_datos)
             coleccion_transformado = collection(bd_gene_madurador(dispositivo['imei']))
-
 
             if proceso_encontrado:
                 #procesar todo los datos del dispositivo encontrado
@@ -208,7 +214,7 @@ async def Procesar_Madurador_Miami():
                     proceso_encontrado['hasta'] = None
                 fecha_hasta = proceso_encontrado['hasta']
                 #buscar datos mayores a la fecha de hasta
-                
+
                 busqueda_ok = {"i":dispositivo['imei'],"fecha": {"$gt": fecha_hasta}}
                 print("busqueda_ok")
                 print(busqueda_ok)
@@ -223,29 +229,23 @@ async def Procesar_Madurador_Miami():
                         resultado_json = proceso_general_termo_king(dato)
                         print("**********los resultados de la trasformacion")
                         print(resultado_json)
-                        validar_estructura = ultimo_dato_formato_proceso(resultado_json)
-                        await coleccion_transformado.insert_one(validar_estructura)
-                        #TUNEL_proceso_madurador_04_2026 
+                        await coleccion_transformado.insert_one(estructura_termoking(resultado_json))
+                        #TUNEL_proceso_madurador_04_2026
                         # apply_state_updates apply_state_updates
-                        cerveza = await apply_state_updates(proceso_collection, dispositivo['imei'], resultado_json) 
+                        cerveza = await apply_state_updates(proceso_collection, dispositivo['imei'], resultado_json)
                         print("cerveza")
                         print(cerveza)
 
-                        
-
-
                     print("----modificando proceso--")
                     #actualizar campos de hasta ,ultimo_dato
-                    #los campos decerveza añadir 
-                    json_datos = {"hasta":fecha_hasta,"ultimo_dato":validar_estructura}
+                    #los campos decerveza añadir
+                    json_datos = {"hasta":fecha_hasta,"ultimo_dato":resultado_json}
                     json_datos.update(cerveza)
                     print("json_datos")
                     print(json_datos)
                     await proceso_collection.update_one({"imei":dispositivo['imei']},{"$set":json_datos})
 
-
-                    
-                #ya fecha actual 
+                #ya fecha actual
 
             else:
 
@@ -266,9 +266,9 @@ async def Procesar_Madurador_Miami():
                         resultado_json = proceso_general_termo_king(dato)
                         print("**********los resultados de la trasformacion")
                         print(resultado_json)
-                        validar_estructura = ultimo_dato_formato_proceso(resultado_json)
-                        await coleccion_transformado.insert_one(validar_estructura)
-                        cerveza = await apply_state_updates(proceso_collection, dispositivo['imei'], resultado_json) 
+                        #guardar
+                        await coleccion_transformado.insert_one(estructura_termoking(resultado_json))
+                        cerveza = await apply_state_updates(proceso_collection, dispositivo['imei'], resultado_json)
                         print("cerveza")
                         print(cerveza)
                     print("----jewjewje--")
@@ -277,7 +277,7 @@ async def Procesar_Madurador_Miami():
                         "estado":1,
                         "fecha_procesada":fecha_actual,
                         "fecha_inicio":fecha_inicio,
-                        "ultimo_dato":validar_estructura,
+                        "ultimo_dato":resultado_json,
                         "hasta":fecha_hasta
                     }
                     #añadir los campos de cerveza a data_json
@@ -290,13 +290,11 @@ async def Procesar_Madurador_Miami():
                     await proceso_collection.insert_one(data_json)
                 else:
                     print("No hay datos a procesar")
-                   
 
         else:
             print("Dispositivo no encontrado en la coleccion de dispositivos")
             print(dispositivo['imei'])
             #return {"message":"Dispositivo no encontrado en la coleccion de dispositivos"}
-
 
     return {
         "status": "ok",
@@ -310,6 +308,15 @@ async def Procesar_Madurador_Miami():
 
 
 async def Procesar_Madurador_Miami_tk():
+    """
+    PreTermoking_tk (TermoKing) — lógica de transformación idéntica a apiztrackok:
+    raw TK_{imei}_{MM_YYYY} → proceso_general_termo_king_tk(d1/d2) [salvo IMEI especial]
+    → histórico MADURADOR_{imei} con estructura_termoking
+    → proceso TUNEL_proceso_madurador_{MM_YYYY}:
+         update: ultimo_dato = estructura_termoking(resultado)
+         insert: ultimo_dato = resultado_json (crudo)  ← igual que original
+    Actualización vs original: await en Motor + return resumen para worker.
+    """
     #buscar en coleccion dispositivo a procesar ZGRUMAD00000001
     #CONSULTAR COLECCION DE DISPOSITIVOS APROBADOS PARA MADURADOR
     aprobados_madurador = collection(bd_gene_madurador("aprobados"))
@@ -320,8 +327,8 @@ async def Procesar_Madurador_Miami_tk():
     async for dispositivo in aprobados_madurador.find({"estado":1},{"_id":0}):
         ultimo_dispositivo = dispositivo
         procesados += 1
- 
-        nombre_coleccion_dispositivo =bd_gene_tk("dispositivos")
+
+        nombre_coleccion_dispositivo = bd_gene_tk("dispositivos")
         data_general_collection = collection(nombre_coleccion_dispositivo)
         #buscar si existe el dispositivo en la coleccion de dispositivos
         dispositivo_encontrado = await data_general_collection.find_one({"imei":dispositivo['imei']},{"_id":0})
@@ -337,13 +344,12 @@ async def Procesar_Madurador_Miami_tk():
             print("proceso_encontrado")
             print(proceso_encontrado)
             #procesar todo los datos del dispositivo
-            #buscar todo los datos 
+            #buscar todo los datos
             nombre_coleccion_datos = bd_gene_tk(dispositivo['imei'])
             print("nombre_coleccion_datos")
             print(nombre_coleccion_datos)
             dispositivo_datos = collection(nombre_coleccion_datos)
             coleccion_transformado = collection(bd_gene_madurador(dispositivo['imei']))
-
 
             if proceso_encontrado:
                 #procesar todo los datos del dispositivo encontrado
@@ -354,7 +360,7 @@ async def Procesar_Madurador_Miami_tk():
                     proceso_encontrado['hasta'] = None
                 fecha_hasta = proceso_encontrado['hasta']
                 #buscar datos mayores a la fecha de hasta
-                
+
                 busqueda_ok = {"i":dispositivo['imei'],"fecha": {"$gt": fecha_hasta}}
                 print("busqueda_ok")
                 print(busqueda_ok)
@@ -371,19 +377,15 @@ async def Procesar_Madurador_Miami_tk():
                         print("···················")
                         print(dato)
                         print("jajaja->desde aqui ")
-                        # TK raw usa d1/d2/d3/d8 (proceso_general_termo_king_tk).
-                        # Túnel usa d01/d02 (proceso_general_termo_king). Forzar d01/d02 aquí
-                        # deja ultimo_dato en nulls — mismo comportamiento que apiztrackok.
-                        if dispositivo["imei"] == "866262035641322" or (
-                            "d01" in dato or "d02" in dato
-                        ):
+                        if dispositivo['imei'] == "866262035641322":
                             resultado_json = proceso_general_termo_king(dato)
                         else:
                             resultado_json = proceso_general_termo_king_tk(dato)
+                        #resultado_json = proceso_general_termo_king(dato)
 
                         print("**********los resultados de la trasformacion")
                         print(resultado_json)
-                        validar_estructura = ultimo_dato_formato_proceso(resultado_json)
+                        validar_estructura = estructura_termoking(resultado_json)
                         print("validar_estructura")
                         print(validar_estructura)
 
@@ -413,9 +415,7 @@ async def Procesar_Madurador_Miami_tk():
                         {"imei": dispositivo['imei']}, {"$set": json_datos}
                     )
 
-
-                    
-                #ya fecha actual 
+                #ya fecha actual
 
             else:
 
@@ -426,9 +426,6 @@ async def Procesar_Madurador_Miami_tk():
                 print("Cantidad de datos a procesar")
                 print(cantidad_datos)
                 if cantidad_datos > 0:
-                    validar_estructura: Any = None
-                    resultado_json: Any = None
-                    cerveza: Dict[str, Any] = {}
                     async for dato in dispositivo_datos.find({},{"_id":0}).limit(50):
                         #el primer valor de de dato['fecha'] es la fecha_inicio y el ultimo dato es  fecha_hasta
                         if fecha_inicio is None:
@@ -436,18 +433,17 @@ async def Procesar_Madurador_Miami_tk():
                         fecha_hasta = dato['fecha']
                         print("datos encontrados")
                         print(dato)
-                        if dispositivo["imei"] == "866262035641322" or (
-                            "d01" in dato or "d02" in dato
-                        ):
+                        #resultado_json = proceso_general_termo_king(dato)
+                        if dispositivo['imei'] == "866262035641322":
                             resultado_json = proceso_general_termo_king(dato)
                         else:
                             resultado_json = proceso_general_termo_king_tk(dato)
 
                         print("**********los resultados de la trasformacion")
                         print(resultado_json)
-                        validar_estructura = ultimo_dato_formato_proceso(resultado_json)
-                        await coleccion_transformado.insert_one(validar_estructura)
-                        cerveza = await apply_state_updates(proceso_collection, dispositivo['imei'], resultado_json) 
+                        #guardar
+                        await coleccion_transformado.insert_one(estructura_termoking(resultado_json))
+                        cerveza = await apply_state_updates(proceso_collection, dispositivo['imei'], resultado_json)
                         print("cerveza")
                         print(cerveza)
                     print("----jewjewje--")
@@ -456,7 +452,7 @@ async def Procesar_Madurador_Miami_tk():
                         "estado":1,
                         "fecha_procesada":fecha_actual,
                         "fecha_inicio":fecha_inicio,
-                        "ultimo_dato": validar_estructura or ultimo_dato_formato_proceso(resultado_json or {}),
+                        "ultimo_dato":resultado_json,
                         "hasta":fecha_hasta
                     }
                     #añadir los campos de cerveza a data_json
@@ -469,13 +465,11 @@ async def Procesar_Madurador_Miami_tk():
                     await proceso_collection.insert_one(data_json)
                 else:
                     print("No hay datos a procesar")
-                   
 
         else:
             print("Dispositivo no encontrado en la coleccion de dispositivos")
             print(dispositivo['imei'])
             #return {"message":"Dispositivo no encontrado en la coleccion de dispositivos"}
-
 
     return {
         "status": "ok",

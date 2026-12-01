@@ -109,6 +109,9 @@ async def lifespan(app: FastAPI) -> AsyncGenerator:
         except (asyncio.CancelledError, asyncio.TimeoutError):
             pass
 
+    from app.services.generador_forward import close_generador_forward_client
+
+    await close_generador_forward_client()
     await redis_service.disconnect()
     await mongodb.disconnect()
     logger.info("Shutdown completo")
@@ -140,14 +143,24 @@ def create_app() -> FastAPI:
     # ── Routers — mismos prefijos y tags del original ────────────────────────
     from app.routes.termoking import router as TermoKingRouter
     from app.routes.tunel import router as TunelRouter
+    from app.routes.datos import router as DatosRouter
     from app.routes.starcool import router as StarcoolRouter
+    from app.routes.generador import router as GeneradorRouter
     from app.routes.dashboard_api import router as DashboardRouter
     from app.routes.cerro_prieto_api import router as CerroPrietoRouter
     from app.routes.jobs_api import router as JobsRouter
 
     app.include_router(TermoKingRouter, tags=["TermoKing"], prefix="/TermoKing")
     app.include_router(TunelRouter, tags=["Tunel"], prefix="/Tunel")
+    app.include_router(DatosRouter, tags=["Datos"], prefix="/Datos")
     app.include_router(StarcoolRouter, tags=["Starcool"], prefix="/Starcool")
+    app.include_router(GeneradorRouter, tags=["Generador"], prefix="/Generador")
+    app.include_router(
+        GeneradorRouter,
+        tags=["Generador"],
+        prefix="/generadores",
+        include_in_schema=False,
+    )
     app.include_router(DashboardRouter)
     app.include_router(CerroPrietoRouter)
     app.include_router(JobsRouter)

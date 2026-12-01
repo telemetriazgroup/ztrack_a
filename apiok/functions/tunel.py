@@ -5,7 +5,7 @@ from datetime import datetime,timedelta
 import requests
 from datetime import datetime, timedelta, timezone
 from dataclasses import dataclass ,fields ,asdict
-from typing import Dict, List, Optional, Any
+from typing import Dict, List, Optional, Any, Tuple
 from apiok.functions.decodificador_tk import preparar_trama_tk
 
 
@@ -1899,15 +1899,41 @@ async def _upsert_fleet_latest_tunel(imei: str, ultimo: Optional[dict]) -> None:
     )
 
 
+def _recalcular_conexion(fecha_ultima: Any) -> Tuple[str, Optional[float]]:
+    """La foto guarda el estado de cuando llegó la trama. Al servir se mide otra vez."""
+    fecha = None
+    if isinstance(fecha_ultima, datetime):
+        fecha = fecha_ultima
+    elif isinstance(fecha_ultima, str) and fecha_ultima.strip():
+        try:
+            fecha = datetime.fromisoformat(fecha_ultima.replace("Z", "+00:00"))
+        except ValueError:
+            fecha = None
+    if fecha is None:
+        return "offline", None
+    gmt5 = _fecha_ultima_como_gmt5(fecha if fecha.tzinfo else fecha.replace(tzinfo=None))
+    if gmt5 is None:
+        return "offline", None
+    minutos = round((_ahora_gmt5() - gmt5).total_seconds() / 60, 1)
+    if minutos < 0:
+        minutos = 0.0
+    return _calcular_estado_conexion(fecha if isinstance(fecha, datetime) else None), minutos
+
+
 def _adaptar_doc_fleet_latest_a_respuesta(doc: Dict[str, Any], *, full: bool) -> Dict[str, Any]:
-    ultimo = doc.get("ultimo_dato") or {}
+    crudo = doc.get("ultimo_dato") or {}
+    fecha = doc.get("ultima_actualizacion")
+    if not fecha and isinstance(crudo, dict):
+        fecha = crudo.get("created_at") or crudo.get("fecha")
+    estado, minutos = _recalcular_conexion(fecha)
+    ultimo = crudo
     if isinstance(ultimo, dict):
         ultimo = _filtrar_campos_elementales(ultimo, full=full)
     return {
         "imei": doc.get("imei"),
-        "estado_conexion": doc.get("estado_conexion"),
+        "estado_conexion": estado,
         "ultima_actualizacion": doc.get("ultima_actualizacion"),
-        "minutos_desde_ultimo_dato": doc.get("minutos_desde_ultimo_dato"),
+        "minutos_desde_ultimo_dato": minutos,
         "power_state_texto": doc.get("power_state_texto"),
         "en_rango": doc.get("en_rango"),
         "en_defrost": doc.get("en_defrost"),

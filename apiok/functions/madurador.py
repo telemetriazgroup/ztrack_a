@@ -223,7 +223,8 @@ async def Procesar_Madurador_Miami():
                         resultado_json = proceso_general_termo_king(dato)
                         print("**********los resultados de la trasformacion")
                         print(resultado_json)
-                        await coleccion_transformado.insert_one(estructura_termoking(resultado_json))
+                        validar_estructura = ultimo_dato_formato_proceso(resultado_json)
+                        await coleccion_transformado.insert_one(validar_estructura)
                         #TUNEL_proceso_madurador_04_2026 
                         # apply_state_updates apply_state_updates
                         cerveza = await apply_state_updates(proceso_collection, dispositivo['imei'], resultado_json) 
@@ -236,7 +237,7 @@ async def Procesar_Madurador_Miami():
                     print("----modificando proceso--")
                     #actualizar campos de hasta ,ultimo_dato
                     #los campos decerveza añadir 
-                    json_datos = {"hasta":fecha_hasta,"ultimo_dato":resultado_json}
+                    json_datos = {"hasta":fecha_hasta,"ultimo_dato":validar_estructura}
                     json_datos.update(cerveza)
                     print("json_datos")
                     print(json_datos)
@@ -265,8 +266,8 @@ async def Procesar_Madurador_Miami():
                         resultado_json = proceso_general_termo_king(dato)
                         print("**********los resultados de la trasformacion")
                         print(resultado_json)
-                        #guardar 
-                        await coleccion_transformado.insert_one(estructura_termoking(resultado_json))
+                        validar_estructura = ultimo_dato_formato_proceso(resultado_json)
+                        await coleccion_transformado.insert_one(validar_estructura)
                         cerveza = await apply_state_updates(proceso_collection, dispositivo['imei'], resultado_json) 
                         print("cerveza")
                         print(cerveza)
@@ -276,7 +277,7 @@ async def Procesar_Madurador_Miami():
                         "estado":1,
                         "fecha_procesada":fecha_actual,
                         "fecha_inicio":fecha_inicio,
-                        "ultimo_dato":resultado_json,
+                        "ultimo_dato":validar_estructura,
                         "hasta":fecha_hasta
                     }
                     #añadir los campos de cerveza a data_json
@@ -370,13 +371,19 @@ async def Procesar_Madurador_Miami_tk():
                         print("···················")
                         print(dato)
                         print("jajaja->desde aqui ")
-                        # Unificado: siempre d01/d02 (evita nulls del path _tk con d1/d2)
-                        resultado_json = proceso_general_termo_king(dato)
-                        #resultado_json = proceso_general_termo_king(dato)
+                        # TK raw usa d1/d2/d3/d8 (proceso_general_termo_king_tk).
+                        # Túnel usa d01/d02 (proceso_general_termo_king). Forzar d01/d02 aquí
+                        # deja ultimo_dato en nulls — mismo comportamiento que apiztrackok.
+                        if dispositivo["imei"] == "866262035641322" or (
+                            "d01" in dato or "d02" in dato
+                        ):
+                            resultado_json = proceso_general_termo_king(dato)
+                        else:
+                            resultado_json = proceso_general_termo_king_tk(dato)
 
                         print("**********los resultados de la trasformacion")
                         print(resultado_json)
-                        validar_estructura= estructura_termoking(resultado_json)
+                        validar_estructura = ultimo_dato_formato_proceso(resultado_json)
                         print("validar_estructura")
                         print(validar_estructura)
 
@@ -419,6 +426,9 @@ async def Procesar_Madurador_Miami_tk():
                 print("Cantidad de datos a procesar")
                 print(cantidad_datos)
                 if cantidad_datos > 0:
+                    validar_estructura: Any = None
+                    resultado_json: Any = None
+                    cerveza: Dict[str, Any] = {}
                     async for dato in dispositivo_datos.find({},{"_id":0}).limit(50):
                         #el primer valor de de dato['fecha'] es la fecha_inicio y el ultimo dato es  fecha_hasta
                         if fecha_inicio is None:
@@ -426,14 +436,17 @@ async def Procesar_Madurador_Miami_tk():
                         fecha_hasta = dato['fecha']
                         print("datos encontrados")
                         print(dato)
-                        #resultado_json = proceso_general_termo_king(dato)
-                        # Unificado: siempre d01/d02 (evita nulls del path _tk con d1/d2)
-                        resultado_json = proceso_general_termo_king(dato)
+                        if dispositivo["imei"] == "866262035641322" or (
+                            "d01" in dato or "d02" in dato
+                        ):
+                            resultado_json = proceso_general_termo_king(dato)
+                        else:
+                            resultado_json = proceso_general_termo_king_tk(dato)
 
                         print("**********los resultados de la trasformacion")
                         print(resultado_json)
-                        #guardar 
-                        await coleccion_transformado.insert_one(estructura_termoking(resultado_json))
+                        validar_estructura = ultimo_dato_formato_proceso(resultado_json)
+                        await coleccion_transformado.insert_one(validar_estructura)
                         cerveza = await apply_state_updates(proceso_collection, dispositivo['imei'], resultado_json) 
                         print("cerveza")
                         print(cerveza)
@@ -443,7 +456,7 @@ async def Procesar_Madurador_Miami_tk():
                         "estado":1,
                         "fecha_procesada":fecha_actual,
                         "fecha_inicio":fecha_inicio,
-                        "ultimo_dato":resultado_json,
+                        "ultimo_dato": validar_estructura or ultimo_dato_formato_proceso(resultado_json or {}),
                         "hasta":fecha_hasta
                     }
                     #añadir los campos de cerveza a data_json

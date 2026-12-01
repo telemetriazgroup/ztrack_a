@@ -336,12 +336,10 @@ def proceso_general_termo_king(data):
     #aqui agregamos lo que falta 
 
 
-    total['imei']=data['i']
-    
-
-    total['ip']=data['ip']
-    total['device']=data['d01']
-    total['fecha']=data['fecha']
+    total['imei']=data.get('i')
+    total['ip']=data.get('ip')
+    total['device']=data.get('d01') or data.get('d4')
+    total['fecha']=data.get('fecha')
     return total
 
 
@@ -455,12 +453,10 @@ def proceso_general_termo_king_tk(data):
                 total = resultado_json
 
 
-    total['imei']=data['i']
-    
-
-    total['ip']=data['ip']
-    total['device']=data['d4']
-    total['fecha']=data['fecha']
+    total['imei']=data.get('i')
+    total['ip']=data.get('ip')
+    total['device']=data.get('d4') or data.get('d01')
+    total['fecha']=data.get('fecha')
     return total
 
 def proceso_intermedio(texto,valor_json={}):

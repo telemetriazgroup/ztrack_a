@@ -588,13 +588,34 @@ async def _upsert_fleet_latest_starcool(imei: str, ultimo: Optional[dict]) -> No
     )
 
 
+def _recalcular_conexion(fecha_ultima: Any) -> Tuple[str, Optional[float]]:
+    """La foto guarda el estado de cuando llegó la trama. Al servir se mide otra vez."""
+    fecha = None
+    if isinstance(fecha_ultima, datetime):
+        fecha = fecha_ultima.replace(tzinfo=None) if fecha_ultima.tzinfo else fecha_ultima
+    elif isinstance(fecha_ultima, str) and fecha_ultima.strip():
+        try:
+            parsed = datetime.fromisoformat(fecha_ultima.replace("Z", "+00:00"))
+            fecha = parsed.replace(tzinfo=None)
+        except ValueError:
+            fecha = None
+    if fecha is None:
+        return "offline", None
+    minutos = round((_ahora_gmt5() - _fecha_como_gmt5(fecha)).total_seconds() / 60, 1)
+    if minutos < 0:
+        minutos = 0.0
+    return _calcular_estado_conexion(fecha), minutos
+
+
 def _adaptar_doc_fleet_latest_a_respuesta(doc: Dict[str, Any], *, full: bool) -> Dict[str, Any]:
     ultimo = _normalizar_ultimo_dato_snapshot(doc.get("ultimo_dato")) or {}
+    fecha = doc.get("ultima_actualizacion") or ultimo.get("created_at") or ultimo.get("fecha")
+    estado, minutos = _recalcular_conexion(fecha)
     return {
         "imei": doc.get("imei"),
-        "estado_conexion": doc.get("estado_conexion"),
+        "estado_conexion": estado,
         "ultima_actualizacion": doc.get("ultima_actualizacion"),
-        "minutos_desde_ultimo_dato": doc.get("minutos_desde_ultimo_dato"),
+        "minutos_desde_ultimo_dato": minutos,
         "power_state_texto": doc.get("power_state_texto"),
         "en_rango": doc.get("en_rango"),
         "en_defrost": doc.get("en_defrost"),
